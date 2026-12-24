@@ -1,20 +1,20 @@
-FROM rust:1-slim-bookworm AS obra
-WORKDIR /obra
+FROM rust:1-slim-bookworm AS build
+WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
-# Primero las dependencias, para que queden en caché si solo cambia el código.
+# Dependencies first, so they stay cached when only the code changes.
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --release --locked && rm -r src
 COPY src src
 RUN touch src/main.rs && cargo build --release --locked
 
 FROM debian:bookworm-slim
-ARG CANARYWALL_TOML=ejemplos/cloudflare.toml
+ARG CANARYWALL_TOML=examples/cloudflare.toml
 WORKDIR /app
 RUN chown nobody /app
-COPY --from=obra /obra/target/release/canarywall /usr/local/bin/canarywall
+COPY --from=build /build/target/release/canarywall /usr/local/bin/canarywall
 COPY ${CANARYWALL_TOML} ${CANARYWALL_TOML}
-# Con su nombre: así el panel dice qué fichero del repo hay que cambiar.
+# Keep its name: that way the panel tells you which repo file to change.
 ENV CANARYWALL_CONFIG=${CANARYWALL_TOML}
 USER nobody
-# El panel escucha en loopback, dentro del contenedor: no hay que publicar su puerto.
+# The panel listens on loopback, inside the container: no need to publish its port.
 EXPOSE 8080
 CMD ["canarywall"]

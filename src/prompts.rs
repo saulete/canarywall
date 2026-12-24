@@ -1,7 +1,7 @@
-//! Lo que los bots escriben en la pasarela falsa. Apagado salvo que se pida.
+//! What the bots write in the fake gateway. Off unless requested.
 //!
-//! Todo lo que se guarda aquí lo ha escrito un desconocido: el panel lo enseña siempre como texto. Va en un
-//! fichero aparte del registro, con sus propios topes, y se borra entero al caducar los datos personales.
+//! Everything stored here was written by a stranger: the panel always shows it as text. It goes in a
+//! file separate from the log, with its own caps, and is erased whole when the personal data expires.
 use std::{
     fs::File,
     io::Write,
@@ -21,29 +21,29 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::{canario::Secreto, cerrojo::Coge, registro::Evento, trampas::enmascara};
+use crate::{canary::Secret, lock::Take, log::Event, traps::mask};
 
-/// Cuerpos en memoria a la vez. Por encima, el toque se registra sin su prompt.
-pub const A_LA_VEZ: usize = 8;
-/// Lo que se espera a que llegue el cuerpo; pasado, se guarda lo que haya.
-pub const ESPERA: Duration = Duration::from_secs(5);
-/// Para que una avalancha no eche a los que ya había.
-pub const POR_MINUTO: u32 = 20;
-const MINUTO: Duration = Duration::from_secs(60);
-const MAX_LECTURA: usize = 1024 * 1024;
-/// El panel carga el fichero entero.
-const MAX_FICHERO: usize = 64 * 1024 * 1024;
+/// Bodies in memory at once. Above this, the hit is logged without its prompt.
+pub const AT_ONCE: usize = 8;
+/// How long the body is waited for; after that, whatever there is gets stored.
+pub const WAIT: Duration = Duration::from_secs(5);
+/// So that a flood does not push out the ones already there.
+pub const PER_MINUTE: u32 = 20;
+const MINUTE: Duration = Duration::from_secs(60);
+const MAX_READ: usize = 1024 * 1024;
+/// The panel loads the whole file.
+const MAX_FILE: usize = 64 * 1024 * 1024;
 
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub prompts: bool,
-    fichero: String,
-    /// Lo que se lee de cada petición, como mucho.
-    max_lectura_bytes: usize,
-    /// Lo que ocupa cada prompt guardado, como mucho.
-    max_guardado_bytes: usize,
-    /// Prompts que se conservan; los más viejos se borran.
+    file: String,
+    /// What is read from each request, at most.
+    max_read_bytes: usize,
+    /// The size of each stored prompt, at most.
+    max_stored_bytes: usize,
+    /// Prompts that are kept; the oldest are erased.
     max_prompts: usize,
 }
 
@@ -51,25 +51,25 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             prompts: false,
-            fichero: "prompts.jsonl".into(),
-            max_lectura_bytes: 256 * 1024,
-            max_guardado_bytes: 64 * 1024,
+            file: "prompts.jsonl".into(),
+            max_read_bytes: 256 * 1024,
+            max_stored_bytes: 64 * 1024,
             max_prompts: 500,
         }
     }
 }
 
 impl Config {
-    pub fn valida(&self) -> Result<(), String> {
-        let entre = |n: &str, v: usize, max: usize| {
-            let bien = (1024..=max).contains(&v);
-            bien.then_some(()).ok_or(format!("[captura] `{n}` tiene que estar entre 1024 y {max}"))
+    pub fn validate(&self) -> Result<(), String> {
+        let within = |n: &str, v: usize, max: usize| {
+            let ok = (1024..=max).contains(&v);
+            ok.then_some(()).ok_or(format!("[capture] `{n}` must be between 1024 and {max}"))
         };
-        entre("max_lectura_bytes", self.max_lectura_bytes, MAX_LECTURA)?;
-        entre("max_guardado_bytes", self.max_guardado_bytes, self.max_lectura_bytes)?;
-        if self.max_prompts == 0 || self.max_prompts.saturating_mul(self.max_guardado_bytes) > MAX_FICHERO {
+        within("max_read_bytes", self.max_read_bytes, MAX_READ)?;
+        within("max_stored_bytes", self.max_stored_bytes, self.max_read_bytes)?;
+        if self.max_prompts == 0 || self.max_prompts.saturating_mul(self.max_stored_bytes) > MAX_FILE {
             return Err(format!(
-                "[captura] `max_prompts` tiene que ser 1 o más, y multiplicado por `max_guardado_bytes`, {MAX_FICHERO} como mucho"
+                "[capture] `max_prompts` must be 1 or more, and times `max_stored_bytes`, at most {MAX_FILE}"
             ));
         }
         Ok(())
@@ -78,424 +78,424 @@ impl Config {
 
 #[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
 #[serde(rename_all = "kebab-case")]
-pub enum Formato {
-    /// Se han entendido los mensajes.
-    Mensajes,
-    /// No es una petición conocida: queda el principio, tal cual.
+pub enum Format {
+    /// The messages were understood.
+    Messages,
+    /// It is not a known request: the start is kept, as-is.
     #[default]
-    Texto,
-    /// Venía comprimido y no se descomprime: podría ocupar mil veces más.
-    Comprimido,
+    Plain,
+    /// It came compressed and is not decompressed: it could be a thousand times larger.
+    Compressed,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
 #[serde(rename_all = "kebab-case")]
-pub enum Clave {
-    Canario,
-    Ajena,
+pub enum Key {
+    Canary,
+    Foreign,
     #[default]
-    Ninguna,
+    None,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
 #[serde(default)]
-pub struct Mensaje {
-    pub rol: String,
-    pub texto: String,
-    /// Mensajes que había justo antes y no se han guardado, por falta de sitio.
-    pub omitidos: usize,
+pub struct Message {
+    pub role: String,
+    pub text: String,
+    /// Messages that were just before and were not stored, for lack of room.
+    pub omitted: usize,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
 #[serde(default)]
 pub struct Prompt {
     pub id: String,
-    pub hora: String,
+    pub time: String,
     pub ip: String,
-    pub ip_verificada: bool,
-    pub ruta: String,
+    pub ip_verified: bool,
+    pub path: String,
     pub user_agent: String,
-    pub clave: Clave,
-    pub formato: Formato,
-    /// Lo leído. Si está cortado, el bot mandaba más, o tardó demasiado o se fue.
+    pub key: Key,
+    pub format: Format,
+    /// What was read. If truncated, the bot was sending more, or took too long or left.
     pub bytes: usize,
-    pub cortado: bool,
-    pub modelo: String,
+    pub truncated: bool,
+    pub model: String,
     pub stream: Option<bool>,
     pub max_tokens: Option<u64>,
-    pub herramientas: Vec<String>,
-    /// Los que traía, aunque no se hayan guardado todos.
-    pub n_mensajes: usize,
-    /// Algún mensaje se ha quedado sin su parte central, o fuera.
-    pub recortado: bool,
-    pub mensajes: Vec<Mensaje>,
+    pub tools: Vec<String>,
+    /// The ones it carried, even if not all were stored.
+    pub n_messages: usize,
+    /// Some message lost its middle part, or was left out.
+    pub trimmed: bool,
+    pub messages: Vec<Message>,
 }
 
 pub struct Prompts {
     cfg: Config,
-    dias: u32,
-    secreto: Secreto,
-    plazas: Arc<Semaphore>,
-    /// Cuándo empezó el minuto en curso y cuántos lleva.
-    minuto: Mutex<Option<(Instant, u32)>>,
-    /// También sirve de turno: se interpreta y se escribe de uno en uno.
-    log: Mutex<Log>,
+    days: u32,
+    secret: Secret,
+    slots: Arc<Semaphore>,
+    /// When the current minute started and how many it has had.
+    minute: Mutex<Option<(Instant, u32)>>,
+    /// It also serves as a turn: parsing and writing happen one at a time.
+    log: Mutex<Inner>,
 }
 
-struct Log {
-    fichero: Option<File>,
-    lineas: usize,
+struct Inner {
+    file: Option<File>,
+    lines: usize,
 }
 
-/// El principio de un cuerpo, a la espera de saber si la petición acaba en un cebo. Si no, se tira.
-pub struct Copia {
+/// The start of a body, waiting to learn whether the request ends in a decoy. If not, it is dropped.
+pub struct Capture {
     prompts: Arc<Prompts>,
-    cuerpo: Bytes,
-    cortado: bool,
-    comprimido: bool,
-    _plaza: OwnedSemaphorePermit,
+    body: Bytes,
+    truncated: bool,
+    is_compressed: bool,
+    _slot: OwnedSemaphorePermit,
 }
 
 impl Prompts {
-    /// `dias`: los de los datos personales. Con 0 no se captura nada.
-    pub fn new(mut cfg: Config, dias: u32, secreto: Secreto) -> Self {
-        if cfg.prompts && dias == 0 {
-            eprintln!("captura de prompts: apagada, porque con 0 días no se guardan datos personales.");
+    /// `days`: the personal-data days. With 0 nothing is captured.
+    pub fn new(mut cfg: Config, days: u32, secret: Secret) -> Self {
+        if cfg.prompts && days == 0 {
+            eprintln!("prompt capture: off, because with 0 days no personal data is stored.");
             cfg.prompts = false;
         }
-        let mut fichero = None;
+        let mut file = None;
         if cfg.prompts {
-            match abre(&cfg.fichero) {
-                Ok(f) => fichero = Some(f),
-                Err(e) => eprintln!("{}: {e}. No se guardan los prompts.", cfg.fichero),
+            match open_file(&cfg.file) {
+                Ok(f) => file = Some(f),
+                Err(e) => eprintln!("{}: {e}. Prompts are not stored.", cfg.file),
             }
         }
-        let lineas = std::fs::read(&cfg.fichero).map_or(0, |t| t.iter().filter(|b| **b == b'\n').count());
+        let lines = std::fs::read(&cfg.file).map_or(0, |t| t.iter().filter(|b| **b == b'\n').count());
         Self {
             cfg,
-            dias,
-            secreto,
-            plazas: Arc::new(Semaphore::new(A_LA_VEZ)),
-            minuto: Mutex::default(),
-            log: Mutex::new(Log { fichero, lineas }),
+            days,
+            secret,
+            slots: Arc::new(Semaphore::new(AT_ONCE)),
+            minute: Mutex::default(),
+            log: Mutex::new(Inner { file, lines }),
         }
     }
 
-    pub fn activa(&self) -> bool {
+    pub fn active(&self) -> bool {
         self.cfg.prompts
     }
 
-    /// Lee el principio del cuerpo y devuelve la petición como estaba: a la web, si se le pregunta, le llega entero.
-    pub async fn lee(self: &Arc<Self>, req: Request) -> (Request, Option<Copia>) {
-        if !self.activa() || req.method() != Method::POST || req.body().is_end_stream() {
+    /// Reads the start of the body and returns the request as it was: the site, if asked, still receives it whole.
+    pub async fn read(self: &Arc<Self>, req: Request) -> (Request, Option<Capture>) {
+        if !self.active() || req.method() != Method::POST || req.body().is_end_stream() {
             return (req, None);
         }
-        let Ok(plaza) = self.plazas.clone().try_acquire_owned() else {
+        let Ok(slot) = self.slots.clone().try_acquire_owned() else {
             return (req, None);
         };
-        let comprimido = comprimido(req.headers());
-        let (partes, cuerpo) = req.into_parts();
-        let mut resto = cuerpo.into_data_stream();
-        // Se copia a un único bloque: guardar los trozos según llegan ocuparía mucho más si son minúsculos.
-        let (mut leido, mut sobra) = (Vec::new(), None);
-        let max = self.cfg.max_lectura_bytes;
-        let lectura = async {
-            while let Some(trozo) = resto.next().await {
-                match trozo {
-                    Ok(mut b) if b.len() > max - leido.len() => {
-                        leido.extend_from_slice(&b.split_to(max - leido.len()));
-                        sobra = Some(Ok(b));
+        let is_compressed = is_compressed(req.headers());
+        let (parts, body) = req.into_parts();
+        let mut rest = body.into_data_stream();
+        // It is copied into a single block: keeping the chunks as they arrive would take much more if they are tiny.
+        let (mut read_buf, mut extra) = (Vec::new(), None);
+        let max = self.cfg.max_read_bytes;
+        let reading = async {
+            while let Some(chunk) = rest.next().await {
+                match chunk {
+                    Ok(mut b) if b.len() > max - read_buf.len() => {
+                        read_buf.extend_from_slice(&b.split_to(max - read_buf.len()));
+                        extra = Some(Ok(b));
                         return false;
                     }
-                    Ok(b) => leido.extend_from_slice(&b),
+                    Ok(b) => read_buf.extend_from_slice(&b),
                     Err(e) => {
-                        sobra = Some(Err(e));
+                        extra = Some(Err(e));
                         return false;
                     }
                 }
             }
             true
         };
-        let entero = tokio::time::timeout(ESPERA, lectura).await.unwrap_or(false);
-        let cuerpo = Bytes::from(leido);
-        let delante = stream::iter([Ok(cuerpo.clone())].into_iter().chain(sobra));
-        let req = Request::from_parts(partes, Body::from_stream(delante.chain(resto)));
-        (req, Some(Copia { prompts: self.clone(), cuerpo, cortado: !entero, comprimido, _plaza: plaza }))
+        let whole = tokio::time::timeout(WAIT, reading).await.unwrap_or(false);
+        let body = Bytes::from(read_buf);
+        let front = stream::iter([Ok(body.clone())].into_iter().chain(extra));
+        let req = Request::from_parts(parts, Body::from_stream(front.chain(rest)));
+        (req, Some(Capture { prompts: self.clone(), body, truncated: !whole, is_compressed, _slot: slot }))
     }
 
-    fn cabe_en_este_minuto(&self, ahora: Instant) -> bool {
-        let mut minuto = self.minuto.coge();
-        let (inicio, n) =
-            minuto.filter(|(t, _)| ahora.saturating_duration_since(*t) < MINUTO).unwrap_or((ahora, 0));
-        *minuto = Some((inicio, n.saturating_add(1)));
-        n < POR_MINUTO
+    fn fits_this_minute(&self, now: Instant) -> bool {
+        let mut minute = self.minute.take();
+        let (start, n) =
+            minute.filter(|(t, _)| now.saturating_duration_since(*t) < MINUTE).unwrap_or((now, 0));
+        *minute = Some((start, n.saturating_add(1)));
+        n < PER_MINUTE
     }
 
-    fn escribe(&self, log: &mut Log, p: &Prompt) -> std::io::Result<()> {
-        let Some(f) = log.fichero.as_mut() else { return Ok(()) };
+    fn write(&self, log: &mut Inner, p: &Prompt) -> std::io::Result<()> {
+        let Some(f) = log.file.as_mut() else { return Ok(()) };
         f.write_all((serde_json::to_string(p)? + "\n").as_bytes())?;
-        log.lineas += 1;
-        // Con un margen, para no reescribir a cada poco.
+        log.lines += 1;
+        // With a margin, to avoid rewriting too often.
         let max = self.cfg.max_prompts;
-        if log.lineas > max + max / 10 {
-            let sobran = log.lineas - max;
-            self.reescribe(log, |i, _| i >= sobran)?;
+        if log.lines > max + max / 10 {
+            let excess = log.lines - max;
+            self.rewrite(log, |i, _| i >= excess)?;
         }
         Ok(())
     }
 
-    /// Con el log cogido: deja solo las líneas que diga `queda`.
-    fn reescribe(&self, log: &mut Log, queda: impl Fn(usize, &str) -> bool) -> std::io::Result<()> {
-        let texto = String::from_utf8_lossy(&std::fs::read(&self.cfg.fichero)?).into_owned();
-        let lineas: Vec<&str> = texto.lines().enumerate().filter(|(i, l)| queda(*i, l)).map(|(_, l)| l).collect();
-        if lineas.len() == texto.lines().count() {
+    /// With the log held: keeps only the lines `remaining` says to keep.
+    fn rewrite(&self, log: &mut Inner, remaining: impl Fn(usize, &str) -> bool) -> std::io::Result<()> {
+        let text = String::from_utf8_lossy(&std::fs::read(&self.cfg.file)?).into_owned();
+        let lines: Vec<&str> = text.lines().enumerate().filter(|(i, l)| remaining(*i, l)).map(|(_, l)| l).collect();
+        if lines.len() == text.lines().count() {
             return Ok(());
         }
-        let nuevo = format!("{}.nuevo", self.cfg.fichero);
-        let mut f = crea(&nuevo)?;
-        for l in &lineas {
+        let fresh = format!("{}.new", self.cfg.file);
+        let mut f = create_file(&fresh)?;
+        for l in &lines {
             f.write_all(l.as_bytes())?;
             f.write_all(b"\n")?;
         }
-        std::fs::rename(&nuevo, &self.cfg.fichero)?;
-        log.lineas = lineas.len();
-        if log.fichero.is_some() {
-            log.fichero = Some(abre(&self.cfg.fichero)?);
+        std::fs::rename(&fresh, &self.cfg.file)?;
+        log.lines = lines.len();
+        if log.file.is_some() {
+            log.file = Some(open_file(&self.cfg.file)?);
         }
         Ok(())
     }
 
-    fn vigente(&self, p: &Prompt) -> bool {
-        let limite = Local::now() - TimeDelta::days(self.dias.into());
-        DateTime::parse_from_rfc3339(&p.hora).is_ok_and(|h| h > limite)
+    fn current(&self, p: &Prompt) -> bool {
+        let ratelimit = Local::now() - TimeDelta::days(self.days.into());
+        DateTime::parse_from_rfc3339(&p.time).is_ok_and(|h| h > ratelimit)
     }
 
-    /// Borra los caducados, también si la captura se ha apagado después.
-    fn limpia(&self) -> std::io::Result<()> {
-        if !std::path::Path::new(&self.cfg.fichero).exists() {
+    /// Erases the expired ones, also if capture was turned off afterwards.
+    fn clean(&self) -> std::io::Result<()> {
+        if !std::path::Path::new(&self.cfg.file).exists() {
             return Ok(());
         }
-        let queda = |_, l: &str| serde_json::from_str(l).is_ok_and(|p| self.vigente(&p));
-        self.reescribe(&mut self.log.coge(), queda)
+        let remaining = |_, l: &str| serde_json::from_str(l).is_ok_and(|p| self.current(&p));
+        self.rewrite(&mut self.log.take(), remaining)
     }
 
-    pub async fn caduca(self: Arc<Self>) {
+    pub async fn expire(self: Arc<Self>) {
         loop {
             let p = self.clone();
-            match tokio::task::spawn_blocking(move || p.limpia()).await {
+            match tokio::task::spawn_blocking(move || p.clean()).await {
                 Ok(Ok(())) => {}
-                Ok(Err(e)) => eprintln!("retención de prompts: {e}"),
-                Err(e) => eprintln!("retención de prompts: {e}"),
+                Ok(Err(e)) => eprintln!("prompt retention: {e}"),
+                Err(e) => eprintln!("prompt retention: {e}"),
             }
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     }
 
-    /// Los guardados, del más viejo al más nuevo.
-    pub fn todos(&self) -> Vec<Prompt> {
-        let texto = std::fs::read(&self.cfg.fichero).unwrap_or_default();
-        let lineas = texto.split(|b| *b == b'\n');
-        lineas.filter_map(|l| serde_json::from_slice(l).ok()).filter(|p| self.vigente(p)).collect()
+    /// The stored ones, oldest to newest.
+    pub fn all(&self) -> Vec<Prompt> {
+        let text = std::fs::read(&self.cfg.file).unwrap_or_default();
+        let lines = text.split(|b| *b == b'\n');
+        lines.filter_map(|l| serde_json::from_slice(l).ok()).filter(|p| self.current(p)).collect()
     }
 }
 
-impl Copia {
-    /// La petición ha acabado en un cebo: se guarda en segundo plano y el evento queda enlazado.
-    pub fn guarda(self, evento: &mut Evento) {
-        if !self.prompts.cabe_en_este_minuto(Instant::now()) {
+impl Capture {
+    /// The request ended in a decoy: it is stored in the background and the event is left linked to it.
+    pub fn save(self, event: &mut Event) {
+        if !self.prompts.fits_this_minute(Instant::now()) {
             return;
         }
-        evento.prompt = Some(format!("{:016x}", rand::random::<u64>()));
-        let e = evento.clone();
-        // Con `self` va la plaza: hasta que no se escribe, sigue contando.
+        event.prompt = Some(format!("{:016x}", rand::random::<u64>()));
+        let e = event.clone();
+        // The slot goes with `self`: until it is written, it keeps counting.
         tokio::task::spawn_blocking(move || {
-            let mut log = self.prompts.log.coge();
-            let p = self.interpreta(&e);
-            if let Err(e) = self.prompts.escribe(&mut log, &p) {
+            let mut log = self.prompts.log.take();
+            let p = self.parse(&e);
+            if let Err(e) = self.prompts.write(&mut log, &p) {
                 eprintln!("prompts: {e}");
             }
         });
     }
 
-    fn interpreta(&self, e: &Evento) -> Prompt {
-        let max = self.prompts.cfg.max_guardado_bytes;
+    fn parse(&self, e: &Event) -> Prompt {
+        let max = self.prompts.cfg.max_stored_bytes;
         let mut p = Prompt {
             id: e.prompt.clone().unwrap_or_default(),
-            hora: e.hora.clone(),
+            time: e.time.clone(),
             ip: e.ip.clone(),
-            ip_verificada: e.ip_verificada,
-            ruta: e.ruta.clone(),
+            ip_verified: e.ip_verified,
+            path: e.path.clone(),
             user_agent: e.user_agent.clone(),
-            clave: match () {
-                _ if e.canario_usado => Clave::Canario,
-                _ if e.clave_presentada.is_some() => Clave::Ajena,
-                _ => Clave::Ninguna,
+            key: match () {
+                _ if e.canary_used => Key::Canary,
+                _ if e.presented_key.is_some() => Key::Foreign,
+                _ => Key::None,
             },
-            bytes: self.cuerpo.len(),
-            cortado: self.cortado,
+            bytes: self.body.len(),
+            truncated: self.truncated,
             ..Default::default()
         };
-        if self.comprimido {
-            p.formato = Formato::Comprimido;
+        if self.is_compressed {
+            p.format = Format::Compressed;
             return p;
         }
-        let limpia = |s: &str| tapa_claves(s, &self.prompts.secreto);
-        let peticion = serde_json::from_slice::<Value>(&self.cuerpo).ok();
-        let mensajes = peticion.as_ref().map(mensajes).unwrap_or_default();
-        if let (Some(v), false) = (&peticion, mensajes.is_empty()) {
-            p.formato = Formato::Mensajes;
-            p.modelo = principio(&limpia(v["model"].as_str().unwrap_or_default()), 100).into();
+        let clean = |s: &str| mask_keys(s, &self.prompts.secret);
+        let request = serde_json::from_slice::<Value>(&self.body).ok();
+        let messages = request.as_ref().map(messages).unwrap_or_default();
+        if let (Some(v), false) = (&request, messages.is_empty()) {
+            p.format = Format::Messages;
+            p.model = head(&clean(v["model"].as_str().unwrap_or_default()), 100).into();
             p.stream = v["stream"].as_bool();
             p.max_tokens = ["max_tokens", "max_completion_tokens", "max_output_tokens"].iter().find_map(|k| v[k].as_u64());
-            let nombre = |t: &Value| t["function"]["name"].as_str().or(t["name"].as_str()).map(|n| principio(&limpia(n), 64).to_string());
-            let mut gastado = 0;
-            let cabe = |h: &String| {
-                gastado += largo_json(h) + 3;
-                gastado <= max / 4
+            let name = |t: &Value| t["function"]["name"].as_str().or(t["name"].as_str()).map(|n| head(&clean(n), 64).to_string());
+            let mut spent = 0;
+            let fits = |h: &String| {
+                spent += json_len(h) + 3;
+                spent <= max / 4
             };
-            p.herramientas = v["tools"].as_array().into_iter().flatten().filter_map(nombre).take_while(cabe).collect();
-            p.n_mensajes = mensajes.len();
-            let mensajes = mensajes.into_iter().map(|(rol, t)| (principio(&limpia(&rol), 32).to_string(), limpia(&t))).collect();
-            (p.mensajes, p.recortado) = reparte(mensajes, max - gastado.min(max / 4));
+            p.tools = v["tools"].as_array().into_iter().flatten().filter_map(name).take_while(fits).collect();
+            p.n_messages = messages.len();
+            let messages = messages.into_iter().map(|(role, t)| (head(&clean(&role), 32).to_string(), clean(&t))).collect();
+            (p.messages, p.trimmed) = split_messages(messages, max - spent.min(max / 4));
         } else {
-            let texto = limpia(&String::from_utf8_lossy(&self.cuerpo));
-            let entero = largo_json(&texto) <= max;
-            let texto = if entero { texto } else { principio(&texto, max).into() };
-            p.recortado = !entero;
-            p.n_mensajes = 1;
-            p.mensajes = vec![Mensaje { texto, ..Default::default() }];
+            let text = clean(&String::from_utf8_lossy(&self.body));
+            let whole = json_len(&text) <= max;
+            let text = if whole { text } else { head(&text, max).into() };
+            p.trimmed = !whole;
+            p.n_messages = 1;
+            p.messages = vec![Message { text, ..Default::default() }];
         }
         p
     }
 }
 
-fn comprimido(cab: &HeaderMap) -> bool {
-    cab.get(header::CONTENT_ENCODING).is_some_and(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"))
+fn is_compressed(headers: &HeaderMap) -> bool {
+    headers.get(header::CONTENT_ENCODING).is_some_and(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"))
 }
 
-/// (rol, texto) de cada mensaje, en orden. Entiende OpenAI (chat, completions y responses) y Anthropic.
-fn mensajes(v: &Value) -> Vec<(String, String)> {
+/// (role, text) of each message, in order. Understands OpenAI (chat, completions and responses) and Anthropic.
+fn messages(v: &Value) -> Vec<(String, String)> {
     let mut m = Vec::new();
     for k in ["system", "instructions"] {
         if !v[k].is_null() {
-            m.push(("system".into(), texto(&v[k])));
+            m.push(("system".into(), text(&v[k])));
         }
     }
     for k in ["messages", "input", "prompt"] {
         match &v[k] {
             Value::Null => {}
-            Value::Array(lista) if lista.iter().any(|x| x["role"].is_string()) => {
-                m.extend(lista.iter().map(|x| {
-                    let rol = x["role"].as_str().or(x["type"].as_str()).unwrap_or("?");
-                    let mut t = if x["content"].is_null() { String::new() } else { texto(&x["content"]) };
-                    let usos = x["tool_calls"].as_array().into_iter().flatten().chain(x["name"].is_string().then_some(x));
-                    for u in usos.filter(|u| !u["function"].is_null() || !u["arguments"].is_null()) {
+            Value::Array(list) if list.iter().any(|x| x["role"].is_string()) => {
+                m.extend(list.iter().map(|x| {
+                    let role = x["role"].as_str().or(x["type"].as_str()).unwrap_or("?");
+                    let mut t = if x["content"].is_null() { String::new() } else { text(&x["content"]) };
+                    let uses = x["tool_calls"].as_array().into_iter().flatten().chain(x["name"].is_string().then_some(x));
+                    for u in uses.filter(|u| !u["function"].is_null() || !u["arguments"].is_null()) {
                         t += if t.is_empty() { "" } else { "\n" };
-                        t += &pieza(u);
+                        t += &piece(u);
                     }
-                    (rol.to_string(), t)
+                    (role.to_string(), t)
                 }));
             }
-            otro => m.push(("user".into(), texto(otro))),
+            other => m.push(("user".into(), text(other))),
         }
     }
     m
 }
 
-fn texto(v: &Value) -> String {
+fn text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
-        Value::Array(a) => a.iter().map(texto).collect::<Vec<_>>().join("\n"),
-        Value::Object(_) => pieza(v),
-        otro => otro.to_string(),
+        Value::Array(a) => a.iter().map(text).collect::<Vec<_>>().join("\n"),
+        Value::Object(_) => piece(v),
+        other => other.to_string(),
     }
 }
 
-/// Una pieza de un mensaje. De lo que no es texto, solo queda qué era.
-fn pieza(v: &Value) -> String {
-    let tipo = v["type"].as_str().unwrap_or_default();
+/// A piece of a message. Of what is not text, only what it was remains.
+fn piece(v: &Value) -> String {
+    let kind = v["type"].as_str().unwrap_or_default();
     let funcion = if v["function"].is_object() { &v["function"] } else { v };
     match () {
-        _ if v["text"].is_string() => texto(&v["text"]),
-        _ if tipo.contains("image") => "[imagen]".into(),
-        _ if tipo.contains("audio") => "[audio]".into(),
-        _ if tipo.contains("file") || tipo == "document" => "[fichero]".into(),
-        _ if !v["content"].is_null() => texto(&v["content"]),
+        _ if v["text"].is_string() => text(&v["text"]),
+        _ if kind.contains("image") => "[image]".into(),
+        _ if kind.contains("audio") => "[audio]".into(),
+        _ if kind.contains("file") || kind == "document" => "[file]".into(),
+        _ if !v["content"].is_null() => text(&v["content"]),
         _ if funcion["name"].is_string() => {
             let args = if funcion["arguments"].is_null() { &funcion["input"] } else { &funcion["arguments"] };
             let args = args.as_str().map_or_else(|| args.to_string(), String::from);
-            format!("[{}({args})]", texto(&funcion["name"]))
+            format!("[{}({args})]", text(&funcion["name"]))
         }
-        _ if tipo.is_empty() => v.to_string(),
-        _ => format!("[{tipo}]"),
+        _ if kind.is_empty() => v.to_string(),
+        _ => format!("[{kind}]"),
     }
 }
 
-/// Reparte el sitio: primero el que abre (suele ser el de sistema) y el último del usuario; luego, los más
-/// recientes. A lo que no cabe entero se le quita el centro.
-fn reparte(m: Vec<(String, String)>, max: usize) -> (Vec<Mensaje>, bool) {
-    /// Lo que ocupa cada uno en el fichero además del texto, con el rol.
-    const FIJO: usize = 80;
+/// Splits the room: first the opener (usually the system one) and the user's last; then the most
+/// recent. Whatever does not fit whole has its middle removed.
+fn split_messages(m: Vec<(String, String)>, max: usize) -> (Vec<Message>, bool) {
+    /// What each one takes in the file besides the text, with the role.
+    const FIXED: usize = 80;
     let n = m.len();
-    let ultimo = m.iter().rposition(|(rol, _)| rol == "user").unwrap_or(n - 1);
-    let orden = [0, ultimo].into_iter().chain((0..n).rev().filter(|i| *i != 0 && *i != ultimo));
-    let mut elegidos: Vec<Option<String>> = vec![None; n];
-    let (mut queda, mut recortado) = (max, false);
-    for (puesto, i) in orden.enumerate() {
-        if elegidos[i].is_some() {
+    let last = m.iter().rposition(|(role, _)| role == "user").unwrap_or(n - 1);
+    let order = [0, last].into_iter().chain((0..n).rev().filter(|i| *i != 0 && *i != last));
+    let mut chosen: Vec<Option<String>> = vec![None; n];
+    let (mut remaining, mut trimmed) = (max, false);
+    for (is_set, i) in order.enumerate() {
+        if chosen[i].is_some() {
             continue;
         }
-        // El primero no puede dejar sin sitio al último.
-        let tope = if puesto == 0 && ultimo != 0 { queda / 2 } else { queda };
-        if tope < FIJO + 200 && largo_json(&m[i].1) + FIJO > tope {
-            recortado = true;
+        // The first one cannot leave the last one without room.
+        let cap = if is_set == 0 && last != 0 { remaining / 2 } else { remaining };
+        if cap < FIXED + 200 && json_len(&m[i].1) + FIXED > cap {
+            trimmed = true;
             break;
         }
-        let t = sin_centro(&m[i].1, tope - FIJO);
-        recortado |= t.is_some();
+        let t = drop_middle(&m[i].1, cap - FIXED);
+        trimmed |= t.is_some();
         let t = t.unwrap_or_else(|| m[i].1.clone());
-        queda = queda.saturating_sub(largo_json(&t) + FIJO);
-        elegidos[i] = Some(t);
+        remaining = remaining.saturating_sub(json_len(&t) + FIXED);
+        chosen[i] = Some(t);
     }
-    let (mut salida, mut omitidos) = (Vec::new(), 0);
-    for ((rol, _), t) in m.into_iter().zip(elegidos) {
+    let (mut out, mut omitted) = (Vec::new(), 0);
+    for ((role, _), t) in m.into_iter().zip(chosen) {
         match t {
-            Some(texto) => salida.push(Mensaje { rol, texto, omitidos: std::mem::take(&mut omitidos) }),
-            None => omitidos += 1,
+            Some(text) => out.push(Message { role, text, omitted: std::mem::take(&mut omitted) }),
+            None => omitted += 1,
         }
     }
-    (salida, recortado || omitidos > 0)
+    (out, trimmed || omitted > 0)
 }
 
-/// `None`: cabe entero.
-fn sin_centro(s: &str, max: usize) -> Option<String> {
-    const HUECO: &str = "\n[…]\n";
-    if largo_json(s) <= max {
+/// `None`: it fits whole.
+fn drop_middle(s: &str, max: usize) -> Option<String> {
+    const GAP: &str = "\n[…]\n";
+    if json_len(s) <= max {
         return None;
     }
-    let mitad = max.saturating_sub(HUECO.len() + 2) / 2;
-    let ini = principio(s, mitad);
-    let mut cuesta = 0;
-    let fin = s[ini.len()..].char_indices().rev().take_while(|(_, c)| {
-        cuesta += coste(*c);
-        cuesta <= mitad
+    let half = max.saturating_sub(GAP.len() + 2) / 2;
+    let ini = head(s, half);
+    let mut cost_acc = 0;
+    let end = s[ini.len()..].char_indices().rev().take_while(|(_, c)| {
+        cost_acc += cost(*c);
+        cost_acc <= half
     });
-    let desde = fin.last().map_or(s.len(), |(i, _)| ini.len() + i);
-    Some(format!("{ini}{HUECO}{}", &s[desde..]))
+    let from = end.last().map_or(s.len(), |(i, _)| ini.len() + i);
+    Some(format!("{ini}{GAP}{}", &s[from..]))
 }
 
-fn principio(s: &str, max: usize) -> &str {
-    let mut cuesta = 0;
-    let fin = s.char_indices().find(|(_, c)| {
-        cuesta += coste(*c);
-        cuesta > max
+fn head(s: &str, max: usize) -> &str {
+    let mut cost_acc = 0;
+    let end = s.char_indices().find(|(_, c)| {
+        cost_acc += cost(*c);
+        cost_acc > max
     });
-    &s[..fin.map_or(s.len(), |(i, _)| i)]
+    &s[..end.map_or(s.len(), |(i, _)| i)]
 }
 
-/// Lo que ocupa escrito en JSON: un carácter de control son seis letras.
-fn coste(c: char) -> usize {
+/// How much it takes written as JSON: a control character is six letters.
+fn cost(c: char) -> usize {
     match c {
         '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
         c if (c as u32) < 0x20 => 6,
@@ -503,17 +503,17 @@ fn coste(c: char) -> usize {
     }
 }
 
-fn largo_json(s: &str) -> usize {
-    s.chars().map(coste).sum()
+fn json_len(s: &str) -> usize {
+    s.chars().map(cost).sum()
 }
 
-fn corto(s: &str, max: usize) -> String {
+fn clip(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
-/// Pueden ser claves reales de un tercero. Las nuestras se dejan: son la prueba de dónde salieron.
-fn tapa_claves(s: &str, secreto: &Secreto) -> String {
-    static CLAVES: LazyLock<Regex> = LazyLock::new(|| {
+/// They may be a third party's real keys. Ours are left in place: they are the proof of where they came from.
+fn mask_keys(s: &str, secret: &Secret) -> String {
+    static KEYS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?s:.*?)(?:-----END [A-Z ]*PRIVATE KEY-----|\z)",
             r"|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+",
@@ -523,26 +523,26 @@ fn tapa_claves(s: &str, secreto: &Secreto) -> String {
             r"|\b(?:gh[pousr]_|github_pat_|glpat-|npm_|hf_|gsk_|xai-|xox[a-z]-|AIza)[\w-]{16,}",
             r"|(?i:\bbearer\s+)[\w.~+/=-]{16,}",
         ))
-        .expect("expresión nuestra")
+        .expect("our own regex")
     });
-    const CANARIO: usize = 51;
-    CLAVES
+    const CANARY: usize = 51;
+    KEYS
         .replace_all(s, |c: &Captures| {
             let c = &c[0];
-            let clave = c.rsplit(char::is_whitespace).next().unwrap_or(c);
-            if clave.get(..CANARIO).is_some_and(|k| secreto.es_canario(k)) {
+            let key = c.rsplit(char::is_whitespace).next().unwrap_or(c);
+            if key.get(..CANARY).is_some_and(|k| secret.is_canary(k)) {
                 return c.to_string();
             }
             if c.starts_with("-----BEGIN") {
-                return "[clave privada]".into();
+                return "[private key]".into();
             }
-            format!("{}{}", &c[..c.len() - clave.len()], enmascara(clave))
+            format!("{}{}", &c[..c.len() - key.len()], mask(key))
         })
         .into_owned()
 }
 
-/// El fichero puede llevar cualquier cosa: solo lo lee quien ejecuta el muro.
-fn opciones() -> std::fs::OpenOptions {
+/// The file may contain anything: only whoever runs the wall reads it.
+fn options() -> std::fs::OpenOptions {
     let mut o = File::options();
     o.create(true);
     #[cfg(unix)]
@@ -550,22 +550,22 @@ fn opciones() -> std::fs::OpenOptions {
     o
 }
 
-fn abre(fichero: &str) -> std::io::Result<File> {
-    opciones().append(true).open(fichero)
+fn open_file(file: &str) -> std::io::Result<File> {
+    options().append(true).open(file)
 }
 
-fn crea(fichero: &str) -> std::io::Result<File> {
-    opciones().write(true).truncate(true).open(fichero)
+fn create_file(file: &str) -> std::io::Result<File> {
+    options().write(true).truncate(true).open(file)
 }
 
-/// Para la lista del panel: lo último que pidió el usuario.
-pub fn resumen(p: &Prompt) -> Value {
-    let ultimo = p.mensajes.iter().rev().find(|m| m.rol == "user").or(p.mensajes.last());
-    let texto = ultimo.map_or("", |m| &m.texto);
-    let principio: String = corto(texto, 1000).split_whitespace().collect::<Vec<_>>().join(" ");
+/// For the panel list: the last thing the user asked for.
+pub fn summary(p: &Prompt) -> Value {
+    let last = p.messages.iter().rev().find(|m| m.role == "user").or(p.messages.last());
+    let text = last.map_or("", |m| &m.text);
+    let head: String = clip(text, 1000).split_whitespace().collect::<Vec<_>>().join(" ");
     json!({
-        "id": p.id, "hora": p.hora, "ip": p.ip, "verificada": p.ip_verificada, "modelo": p.modelo,
-        "texto": corto(&principio, 160), "mensajes": p.n_mensajes, "clave": p.clave, "formato": p.formato,
+        "id": p.id, "time": p.time, "ip": p.ip, "verified": p.ip_verified, "model": p.model,
+        "text": clip(&head, 160), "messages": p.n_messages, "key": p.key, "format": p.format,
     })
 }
 
@@ -573,32 +573,32 @@ pub fn resumen(p: &Prompt) -> Value {
 mod tests {
     use super::*;
 
-    const SECRETO: &str = "0123456789abcdef0123456789abcdef";
+    const SECRET: &str = "0123456789abcdef0123456789abcdef";
 
-    fn prompts(cfg: Config, dias: u32) -> Arc<Prompts> {
+    fn prompts(cfg: Config, days: u32) -> Arc<Prompts> {
         let dir = std::env::temp_dir().join(format!("canarywall-prompts-{:x}", rand::random::<u128>()));
         std::fs::create_dir_all(&dir).unwrap();
-        let fichero = dir.join("prompts.jsonl").to_str().unwrap().to_string();
-        Arc::new(Prompts::new(Config { fichero, ..cfg }, dias, Secreto::prueba(SECRETO)))
+        let file = dir.join("prompts.jsonl").to_str().unwrap().to_string();
+        Arc::new(Prompts::new(Config { file, ..cfg }, days, Secret::test_key(SECRET)))
     }
 
-    fn activos() -> Arc<Prompts> {
+    fn active_prompts() -> Arc<Prompts> {
         prompts(Config { prompts: true, ..Default::default() }, 14)
     }
 
-    fn interpreta(cuerpo: impl Into<Bytes>) -> Prompt {
-        let p = activos();
-        let _plaza = p.plazas.clone().try_acquire_owned().unwrap();
-        Copia { prompts: p, cuerpo: cuerpo.into(), cortado: false, comprimido: false, _plaza }.interpreta(&Evento::default())
+    fn parse(body: impl Into<Bytes>) -> Prompt {
+        let p = active_prompts();
+        let _slot = p.slots.clone().try_acquire_owned().unwrap();
+        Capture { prompts: p, body: body.into(), truncated: false, is_compressed: false, _slot }.parse(&Event::default())
     }
 
-    fn conversacion(p: &Prompt) -> Vec<(&str, &str)> {
-        p.mensajes.iter().map(|m| (m.rol.as_str(), m.texto.as_str())).collect()
+    fn conversation(p: &Prompt) -> Vec<(&str, &str)> {
+        p.messages.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect()
     }
 
     #[test]
-    fn entiende_los_formatos_de_openai_y_anthropic() {
-        let p = interpreta(
+    fn understands_the_openai_and_anthropic_formats() {
+        let p = parse(
             json!({
                 "model": "gpt-4o", "stream": true, "max_tokens": 512, "temperature": 0,
                 "tools": [{ "type": "function", "function": { "name": "shell", "parameters": { "largo": "x" } } }, { "name": "lee_fichero" }],
@@ -614,184 +614,184 @@ mod tests {
             })
             .to_string(),
         );
-        assert_eq!((p.formato, p.modelo.as_str(), p.stream, p.max_tokens), (Formato::Mensajes, "gpt-4o", Some(true), Some(512)));
-        assert_eq!(p.herramientas, ["shell", "lee_fichero"]);
+        assert_eq!((p.format, p.model.as_str(), p.stream, p.max_tokens), (Format::Messages, "gpt-4o", Some(true), Some(512)));
+        assert_eq!(p.tools, ["shell", "lee_fichero"]);
         assert_eq!(
-            conversacion(&p),
-            [("system", "Eres un agente"), ("user", "mira esto\n[imagen]"), ("assistant", "[shell({\"c\":\"id\"})]"), ("tool", "uid=0")]
+            conversation(&p),
+            [("system", "Eres un agente"), ("user", "mira esto\n[image]"), ("assistant", "[shell({\"c\":\"id\"})]"), ("tool", "uid=0")]
         );
-        assert!(!p.recortado && p.n_mensajes == 4);
+        assert!(!p.trimmed && p.n_messages == 4);
 
-        let casos = [
-            (json!({ "prompt": "hola" }), vec![("user", "hola")]),
+        let cases = [
+            (json!({ "prompt": "hi" }), vec![("user", "hi")]),
             (json!({ "prompt": ["a", "b"] }), vec![("user", "a\nb")]),
-            (json!({ "instructions": "sé breve", "input": "hola" }), vec![("system", "sé breve"), ("user", "hola")]),
-            (json!({ "input": [{ "role": "user", "content": [{ "type": "input_text", "text": "hola" }] }] }), vec![("user", "hola")]),
+            (json!({ "instructions": "be brief", "input": "hi" }), vec![("system", "be brief"), ("user", "hi")]),
+            (json!({ "input": [{ "role": "user", "content": [{ "type": "input_text", "text": "hi" }] }] }), vec![("user", "hi")]),
             (json!({ "system": [{ "type": "text", "text": "S" }], "messages": [{ "role": "user", "content": [
-                { "type": "tool_result", "content": "salida" }, { "type": "document", "source": "…" }] }] }),
-             vec![("system", "S"), ("user", "salida\n[fichero]")]),
+                { "type": "tool_result", "content": "output" }, { "type": "document", "source": "…" }] }] }),
+             vec![("system", "S"), ("user", "output\n[file]")]),
         ];
-        for (cuerpo, espero) in casos {
-            assert_eq!(conversacion(&interpreta(cuerpo.to_string())), espero, "{cuerpo}");
+        for (body, want) in cases {
+            assert_eq!(conversation(&parse(body.to_string())), want, "{body}");
         }
     }
 
     #[test]
-    fn lo_que_no_se_entiende_queda_como_texto() {
-        for raro in ["{\"messages\": [{\"role\": \"us", "hola", "[1,2", "{\"otra\":\"cosa\"}", "[]", "7", "{\"messages\":[]}\u{0}"] {
-            let p = interpreta(raro);
-            assert_eq!((p.formato, conversacion(&p)), (Formato::Texto, vec![("", raro)]), "{raro}");
+    fn what_is_not_understood_stays_as_text() {
+        for odd in ["{\"messages\": [{\"role\": \"us", "hi", "[1,2", "{\"other\":\"thing\"}", "[]", "7", "{\"messages\":[]}\u{0}"] {
+            let p = parse(odd);
+            assert_eq!((p.format, conversation(&p)), (Format::Plain, vec![("", odd)]), "{odd}");
         }
-        let p = interpreta(&b"\xff\xfe binario"[..]);
-        assert_eq!(p.mensajes[0].texto, "\u{fffd}\u{fffd} binario");
-        // Tipos cambiados: no es un fallo, es un bot.
-        for raro in [json!({ "messages": "hola" }), json!({ "messages": { "role": 3 } }), json!({ "messages": [3, null, { "role": "user" }] }), json!({ "model": 7, "tools": "x", "prompt": 9 })] {
-            assert_eq!(interpreta(raro.to_string()).formato, Formato::Mensajes, "{raro}");
+        let p = parse(&b"\xff\xfe binary"[..]);
+        assert_eq!(p.messages[0].text, "\u{fffd}\u{fffd} binary");
+        // Swapped types: it is not a bug, it is a bot.
+        for odd in [json!({ "messages": "hi" }), json!({ "messages": { "role": 3 } }), json!({ "messages": [3, null, { "role": "user" }] }), json!({ "model": 7, "tools": "x", "prompt": 9 })] {
+            assert_eq!(parse(odd.to_string()).format, Format::Messages, "{odd}");
         }
-        // Muy anidado: serde se planta y queda el texto.
-        assert_eq!(interpreta("[".repeat(100_000)).formato, Formato::Texto);
+        // Deeply nested: serde gives up and the text remains.
+        assert_eq!(parse("[".repeat(100_000)).format, Format::Plain);
     }
 
     #[test]
-    fn comprimido_no_se_abre() {
-        let con = |v: &'static str| comprimido(&[(header::CONTENT_ENCODING, v.parse().unwrap())].into_iter().collect());
-        assert!(con("gzip") && con("br") && con("identity, gzip") && !con("identity") && !comprimido(&HeaderMap::new()));
+    fn compressed_is_not_opened() {
+        let enc = |v: &'static str| is_compressed(&[(header::CONTENT_ENCODING, v.parse().unwrap())].into_iter().collect());
+        assert!(enc("gzip") && enc("br") && enc("identity, gzip") && !enc("identity") && !is_compressed(&HeaderMap::new()));
     }
 
     #[test]
-    fn nunca_se_guarda_mas_del_tope() {
-        let max = Config::default().max_guardado_bytes;
-        let agente = |relleno: &str, n: usize| {
-            let mut m = vec![json!({ "role": "system", "content": format!("INICIO{}FIN", relleno.repeat(25000)) })];
-            m.extend((0..n).map(|i| json!({ "role": "tool", "content": format!("paso {i} {}", relleno.repeat(40)) })));
-            m.push(json!({ "role": "user", "content": "la última pregunta" }));
+    fn never_stores_more_than_the_cap() {
+        let max = Config::default().max_stored_bytes;
+        let agent = |filler: &str, n: usize| {
+            let mut m = vec![json!({ "role": "system", "content": format!("START{}END", filler.repeat(25000)) })];
+            m.extend((0..n).map(|i| json!({ "role": "tool", "content": format!("step {i} {}", filler.repeat(40)) })));
+            m.push(json!({ "role": "user", "content": "the last question" }));
             m.push(json!({ "role": "assistant", "content": "" }));
             json!({ "model": "m".repeat(5000), "tools": vec![json!({ "name": "\u{1}".repeat(500) }); 3000], "messages": m }).to_string()
         };
-        let casos = [
-            agente("abcd", 200),
-            agente("\u{1}\"\\", 200),
-            agente("ñ€😀", 50),
+        let cases = [
+            agent("abcd", 200),
+            agent("\u{1}\"\\", 200),
+            agent("ñ€😀", 50),
             json!({ "messages": vec![json!({ "role": "user" }); 5000] }).to_string(),
             "\u{1}".repeat(100_000),
             "x".repeat(100_000),
         ];
-        for c in casos {
-            let p = interpreta(c.clone());
-            let ocupa = serde_json::to_string(&p).unwrap().len();
-            assert!(ocupa <= max + 1024, "{ocupa} bytes: {c:.60}");
-            assert!(p.recortado, "{c:.60}");
+        for c in cases {
+            let p = parse(c.clone());
+            let size = serde_json::to_string(&p).unwrap().len();
+            assert!(size <= max + 1024, "{size} bytes: {c:.60}");
+            assert!(p.trimmed, "{c:.60}");
         }
-        let p = interpreta(agente("abcd", 200));
-        assert!(p.mensajes[0].texto.starts_with("INICIO") && p.mensajes[0].texto.ends_with("FIN"));
-        assert!(p.mensajes[0].texto.contains("\n[…]\n"));
-        assert!(p.mensajes.iter().any(|m| m.texto == "la última pregunta"));
-        assert_eq!(p.n_mensajes, 203);
-        let (vistos, omitidos) = (p.mensajes.len(), p.mensajes.iter().map(|m| m.omitidos).sum::<usize>());
-        assert_eq!(vistos + omitidos, 203);
+        let p = parse(agent("abcd", 200));
+        assert!(p.messages[0].text.starts_with("START") && p.messages[0].text.ends_with("END"));
+        assert!(p.messages[0].text.contains("\n[…]\n"));
+        assert!(p.messages.iter().any(|m| m.text == "the last question"));
+        assert_eq!(p.n_messages, 203);
+        let (seen_count, omitted) = (p.messages.len(), p.messages.iter().map(|m| m.omitted).sum::<usize>());
+        assert_eq!(seen_count + omitted, 203);
     }
 
     #[test]
-    fn las_claves_de_otros_se_tapan_y_las_nuestras_no() {
-        let s = Secreto::prueba(SECRETO);
-        let canario = s.nuevo_canario();
-        let deja = format!("usa {canario} y mira sk-learn o sk-corta, Bearer de noticias");
-        assert_eq!(tapa_claves(&deja, &s), deja);
-        let bearer = format!("Authorization: Bearer {canario}");
-        assert_eq!(tapa_claves(&bearer, &s), bearer);
-        for clave in [
+    fn others_keys_are_masked_and_ours_are_not() {
+        let s = Secret::test_key(SECRET);
+        let canary = s.new_canary();
+        let keep = format!("usa {canary} y mira sk-learn o sk-corta, Bearer de noticias");
+        assert_eq!(mask_keys(&keep, &s), keep);
+        let bearer = format!("Authorization: Bearer {canary}");
+        assert_eq!(mask_keys(&bearer, &s), bearer);
+        for key in [
             "sk-proj-DEOTRO_1234567890-abcdefXYZ", "AKIA1OSFODNN8EXAMPLE", "ghp_DEOTRO1234567890abcdef1234567890abcd",
             "oc_sk_DEOTRO1234567890abcdefghij", "oc_pk_DEOTRO1234567890abcdefghij",
             "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2VjcmV0bw", "Bearer 0123456789abcdefDEOTRO==",
             "-----BEGIN RSA PRIVATE KEY-----\nMIIEDEOTRO\n-----END RSA PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\\nMIIEDEOTRO",
         ] {
-            let t = tapa_claves(&format!("antes {clave} después"), &s);
+            let t = mask_keys(&format!("before {key} after"), &s);
             assert!(!t.contains("DEOTRO") && !t.contains("OSFODNN") && !t.contains("eyJzdWI"), "{t}");
-            assert!(t.starts_with("antes "), "{t}");
+            assert!(t.starts_with("before "), "{t}");
         }
-        // Se tapan antes de recortar: un corte por medio no deja media clave a la vista.
-        let p = interpreta(json!({ "prompt": format!("{} sk-DEOTRO1234567890 {}", "x".repeat(8180), "y".repeat(90_000)) }).to_string());
-        assert!(!p.mensajes[0].texto.contains("DEOTRO"));
+        // They are masked before trimming: a cut through the middle leaves no half-key in view.
+        let p = parse(json!({ "prompt": format!("{} sk-DEOTRO1234567890 {}", "x".repeat(8180), "y".repeat(90_000)) }).to_string());
+        assert!(!p.messages[0].text.contains("DEOTRO"));
     }
 
-    fn guardado(dias: i64, n: usize) -> Prompt {
+    fn stored(days: i64, n: usize) -> Prompt {
         Prompt {
             id: n.to_string(),
-            hora: (Local::now() - TimeDelta::days(dias)).to_rfc3339(),
-            mensajes: vec![Mensaje { rol: "user".into(), texto: format!("texto {n}"), omitidos: 0 }],
+            time: (Local::now() - TimeDelta::days(days)).to_rfc3339(),
+            messages: vec![Message { role: "user".into(), text: format!("texto {n}"), omitted: 0 }],
             ..Default::default()
         }
     }
 
     fn ids(p: &Prompts) -> Vec<String> {
-        p.todos().into_iter().map(|p| p.id).collect()
+        p.all().into_iter().map(|p| p.id).collect()
     }
 
     #[test]
     fn a_los_14_dias_se_borra_entero() {
-        let p = activos();
-        for (dias, n) in [(20, 0), (14, 1), (13, 2), (0, 3)] {
-            p.escribe(&mut p.log.coge(), &guardado(dias, n)).unwrap();
+        let p = active_prompts();
+        for (days, n) in [(20, 0), (14, 1), (13, 2), (0, 3)] {
+            p.write(&mut p.log.take(), &stored(days, n)).unwrap();
         }
-        assert_eq!(ids(&p), ["2", "3"], "ni se enseñan aunque aún no se hayan borrado");
-        p.limpia().unwrap();
-        let texto = std::fs::read_to_string(&p.cfg.fichero).unwrap();
-        assert!(!texto.contains("texto 0") && !texto.contains("texto 1") && texto.contains("texto 2"), "{texto}");
-        // Se sigue escribiendo en el fichero nuevo.
-        p.escribe(&mut p.log.coge(), &guardado(0, 4)).unwrap();
+        assert_eq!(ids(&p), ["2", "3"], "they are not shown even if not yet erased");
+        p.clean().unwrap();
+        let text = std::fs::read_to_string(&p.cfg.file).unwrap();
+        assert!(!text.contains("texto 0") && !text.contains("texto 1") && text.contains("texto 2"), "{text}");
+        // Writing continues in the new file.
+        p.write(&mut p.log.take(), &stored(0, 4)).unwrap();
         assert_eq!(ids(&p), ["2", "3", "4"]);
 
-        // Apagada después, lo que quedó también caduca.
-        std::fs::write(&p.cfg.fichero, serde_json::to_string(&guardado(20, 9)).unwrap() + "\n").unwrap();
-        let cfg = Config { fichero: p.cfg.fichero.clone(), ..Default::default() };
-        Prompts::new(cfg, 14, Secreto::prueba(SECRETO)).limpia().unwrap();
-        assert_eq!(std::fs::read_to_string(&p.cfg.fichero).unwrap(), "");
+        // Turned off afterwards, what remained also expires.
+        std::fs::write(&p.cfg.file, serde_json::to_string(&stored(20, 9)).unwrap() + "\n").unwrap();
+        let cfg = Config { file: p.cfg.file.clone(), ..Default::default() };
+        Prompts::new(cfg, 14, Secret::test_key(SECRET)).clean().unwrap();
+        assert_eq!(std::fs::read_to_string(&p.cfg.file).unwrap(), "");
     }
 
     #[test]
-    fn se_conservan_los_ultimos() {
+    fn the_latest_are_kept() {
         let p = prompts(Config { prompts: true, max_prompts: 20, ..Default::default() }, 14);
         for n in 0..50 {
-            p.escribe(&mut p.log.coge(), &guardado(0, n)).unwrap();
-            assert!(p.log.coge().lineas <= 22);
+            p.write(&mut p.log.take(), &stored(0, n)).unwrap();
+            assert!(p.log.take().lines <= 22);
         }
         let v = ids(&p);
         assert!((20..=22).contains(&v.len()) && v.last().unwrap() == "49", "{v:?}");
     }
 
     #[test]
-    fn apagada_no_crea_nada_y_con_cero_dias_tampoco() {
+    fn off_creates_nothing_and_with_zero_days_neither() {
         for p in [prompts(Config::default(), 14), prompts(Config { prompts: true, ..Default::default() }, 0)] {
-            assert!(!p.activa() && !std::path::Path::new(&p.cfg.fichero).exists());
-            p.limpia().unwrap();
+            assert!(!p.active() && !std::path::Path::new(&p.cfg.file).exists());
+            p.clean().unwrap();
         }
     }
 
     #[cfg(unix)]
     #[test]
-    fn el_fichero_solo_lo_lee_su_dueno() {
+    fn the_file_is_read_only_by_its_owner() {
         use std::os::unix::fs::PermissionsExt;
-        let p = activos();
-        let modo = || std::fs::metadata(&p.cfg.fichero).unwrap().permissions().mode() & 0o777;
-        assert_eq!(modo(), 0o600);
-        p.escribe(&mut p.log.coge(), &guardado(20, 0)).unwrap();
-        p.limpia().unwrap();
-        assert_eq!(modo(), 0o600, "tampoco al reescribirlo");
+        let p = active_prompts();
+        let perms = || std::fs::metadata(&p.cfg.file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(perms(), 0o600);
+        p.write(&mut p.log.take(), &stored(20, 0)).unwrap();
+        p.clean().unwrap();
+        assert_eq!(perms(), 0o600, "tampoco al reescribirlo");
     }
 
     #[test]
-    fn los_topes_tienen_tope() {
-        let v = |t: &str| toml::from_str::<Config>(t).unwrap().valida().is_ok();
-        assert!(v("") && v("max_lectura_bytes = 1048576") && v("max_guardado_bytes = 131072"));
-        for malo in ["max_lectura_bytes = 1048577", "max_lectura_bytes = 0", "max_lectura_bytes = 131072\nmax_guardado_bytes = 131073", "max_prompts = 0", "max_prompts = 5000"] {
-            assert!(!v(malo), "{malo}");
+    fn the_caps_have_a_cap() {
+        let v = |t: &str| toml::from_str::<Config>(t).unwrap().validate().is_ok();
+        assert!(v("") && v("max_read_bytes = 1048576") && v("max_stored_bytes = 131072"));
+        for bad in ["max_read_bytes = 1048577", "max_read_bytes = 0", "max_read_bytes = 131072\nmax_stored_bytes = 131073", "max_prompts = 0", "max_prompts = 5000"] {
+            assert!(!v(bad), "{bad}");
         }
     }
 
     #[test]
-    fn tope_por_minuto() {
-        let (p, t) = (activos(), Instant::now());
-        assert_eq!((0..100).filter(|_| p.cabe_en_este_minuto(t)).count(), 20);
-        assert!(p.cabe_en_este_minuto(t + MINUTO));
+    fn per_minute_cap() {
+        let (p, t) = (active_prompts(), Instant::now());
+        assert_eq!((0..100).filter(|_| p.fits_this_minute(t)).count(), 20);
+        assert!(p.fits_this_minute(t + MINUTE));
     }
 }

@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  pruebas:
+  tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

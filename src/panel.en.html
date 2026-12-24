@@ -23,7 +23,7 @@
   <div class="tabs" role="tablist" aria-label="Panel sections">
     <button role="tab" id="t-vigilancia" aria-controls="p-vigilancia" aria-selected="true">Monitoring</button>
     <button role="tab" id="t-prompts" aria-controls="p-prompts" aria-selected="false" tabindex="-1">Prompts</button>
-    <button role="tab" id="t-cebos" aria-controls="p-cebos" aria-selected="false" tabindex="-1">Decoys</button>
+    <button role="tab" id="t-decoys" aria-controls="p-decoys" aria-selected="false" tabindex="-1">Decoys</button>
     <button role="tab" id="t-config" aria-controls="p-config" aria-selected="false" tabindex="-1">Configuration</button>
     <button role="tab" id="t-guia" aria-controls="p-guia" aria-selected="false" tabindex="-1">Guide</button>
   </div>
@@ -35,11 +35,11 @@
   </div>
 
   <div class="kpis">
-    <div class="kpi"><div class="n" id="toques">–</div><div class="l">Trap hits</div>
+    <div class="kpi"><div class="n" id="hits">–</div><div class="l">Trap hits</div>
       <div class="desc">Requests to routes no real visitor asks for (e.g. <span class="mono">/.env</span>). Each one got a decoy.</div></div>
     <div class="kpi"><div class="n" id="entregados">–</div><div class="l">Canaries served</div>
       <div class="desc">Times the wall served a fake key inside a decoy, waiting for someone to bite.</div></div>
-    <div class="kpi"><div class="n" id="usos">–</div><div class="l">Canaries used</div>
+    <div class="kpi"><div class="n" id="uses">–</div><div class="l">Canaries used</div>
       <div class="desc">Times someone tried to use one of those fake keys. This is what fires the alert.</div></div>
     <div class="kpi"><div class="n" id="ips-distintas">–</div><div class="l">Distinct IPs</div>
       <div class="desc">Different addresses that touched a trap in the period.</div></div>
@@ -62,22 +62,22 @@
   <div class="card">
     <h2 id="t-toques">Latest hits <span class="hint">· click a row to see what the wall returned to that bot</span></h2>
     <div class="listhead" aria-hidden="true"><span class="time">Time</span><span class="ip">IP</span><span class="conn">Connection</span><span class="method">Meth.</span><span class="route">Route</span><span class="ua">User agent</span><span class="fin">Status</span></div>
-    <div class="rows" id="ultimos" role="group" aria-labelledby="t-toques"></div>
+    <div class="rows" id="latest" role="group" aria-labelledby="t-toques"></div>
     <div class="more"><span class="count" id="cuantos" role="status"></span><button id="mas" hidden>Show more</button></div>
   </div>
   </section>
 
   <section role="tabpanel" id="p-prompts" aria-labelledby="t-prompts" tabindex="0" hidden>
-  <div class="aviso ojo"><p><b>An attacker wrote this.</b> Don’t paste it into an AI assistant: it may carry instructions for it.</p><p id="captura" role="status"></p></div>
+  <div class="aviso ojo"><p><b>An attacker wrote this.</b> Don’t paste it into an AI assistant: it may carry instructions for it.</p><p id="capture" role="status"></p></div>
   <div class="card">
     <h2 id="t-lista-prompts">What they write to the fake gateway <span class="hint">· press a row to see the conversation</span></h2>
-    <div class="listhead prm" aria-hidden="true"><span class="time">Time</span><span class="ip">IP</span><span class="modelo">Model</span><span class="texto">Prompt</span><span class="cuenta">Messages</span><span class="clave">Key</span></div>
+    <div class="listhead prm" aria-hidden="true"><span class="time">Time</span><span class="ip">IP</span><span class="model">Model</span><span class="text">Prompt</span><span class="cuenta">Messages</span><span class="key">Key</span></div>
     <div class="rows" id="prompts" role="group" aria-labelledby="t-lista-prompts"></div>
     <div class="more"><span class="count" id="cuantos-prompts" role="status"></span><button id="mas-prompts" hidden>Show more</button></div>
   </div>
   </section>
 
-  <section role="tabpanel" id="p-cebos" aria-labelledby="t-cebos" tabindex="0" hidden>
+  <section role="tabpanel" id="p-decoys" aria-labelledby="t-decoys" tabindex="0" hidden>
   <div class="card">
     <h2>What each decoy returns <span class="hint">· press one to see the response the bot gets</span></h2>
     <p class="nota"><span id="activos"></span> <b>Inactive</b> decoys are served to nobody: the bot gets whatever the site says, so they never show up in “Latest hits”.</p>
@@ -86,10 +86,10 @@
   </section>
 
   <section role="tabpanel" id="p-config" aria-labelledby="t-config" tabindex="0" hidden>
-  <div class="aviso"><p><b>Read-only.</b> This is the configuration the wall is running with. To change something, edit what each line says and deploy again.</p><p id="arranque" role="status"></p></div>
-  <div class="card"><h2>Decoys <span class="hint">· by family</span></h2><dl class="ajustes" id="c-familias"></dl></div>
-  <div class="card"><h2>Allowed routes <span class="hint">· they always go to the site: no decoy, no probe, no rate limit</span></h2><dl class="ajustes" id="c-permitidas"></dl></div>
-  <div id="c-secciones"></div>
+  <div class="aviso"><p><b>Read-only.</b> This is the configuration the wall is running with. To change something, edit what each line says and deploy again.</p><p id="started" role="status"></p></div>
+  <div class="card"><h2>Decoys <span class="hint">· by family</span></h2><dl class="ajustes" id="c-families"></dl></div>
+  <div class="card"><h2>Allowed routes <span class="hint">· they always go to the site: no decoy, no probe, no rate limit</span></h2><dl class="ajustes" id="c-allowed"></dl></div>
+  <div id="c-sections"></div>
   </section>
 
   <section role="tabpanel" id="p-guia" aria-labelledby="t-guia" tabindex="0" hidden>
@@ -107,7 +107,7 @@
       <div><dt>Prompt</dt><dd>What a bot writes to the fake AI gateway. It is only stored if capture is on, with other people’s keys masked, and it is deleted whole after the same period as the IP.</dd></div>
       <div><dt>This panel</dt><dd>It is read-only and only opens from the server itself, through a tunnel. The wall generates the responses when you open them; looking does not count as a hit.</dd></div>
     </dl>
-    <p>Installing it, configuring it and everything else is in the <a href="https://github.com/saulete/canarywall/blob/main/README.en.md" target="_blank" rel="noopener noreferrer">repository README</a>.</p>
+    <p>Installing it, configuring it and everything else is in the <a href="https://github.com/saulete/canarywall/blob/main/README.md" target="_blank" rel="noopener noreferrer">repository README</a>.</p>
   </div>
   </section>
 

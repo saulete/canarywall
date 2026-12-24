@@ -1,154 +1,152 @@
 # canarywall
 
-**Español** · [English](README.en.md)
+A lightweight reverse proxy in Rust that sits in front of a website. Normal traffic goes straight through. On paths that only a scanner asks for (`/.env`, `/.git/config`, `/backup.zip`...) it answers with a believable decoy, logs the hit and, if anyone uses the fake key they took, alerts you.
 
-Proxy inverso ligero en Rust que se pone delante de una web. El tráfico normal pasa tal cual. En las rutas que solo busca un escáner (`/.env`, `/.git/config`, `/backup.zip`...) responde con un cebo creíble, lo registra y, si alguien usa la clave falsa que se llevó, avisa.
+> It is one more layer of defence: it does not replace a WAF or a properly locked-down site.
 
-> Es una capa más de defensa: no sustituye a un WAF ni a tener la web bien cerrada.
+## How it decides
 
-## Cómo decide
+For each request, in this order:
 
-Por cada petición, en este orden:
+1. **Allowed path:** always goes through, with no decoy, probe or rate limit.
+2. **Decoy path:** the request goes to your site first. If it answers 404 or 410, the visitor gets the decoy. If it answers anything else, the visitor gets that answer. This is why you don't have to tell it which paths your site uses.
+3. **Everything else:** plain streaming proxy.
 
-1. **Ruta permitida:** pasa siempre, sin cebo, sondeo ni límite.
-2. **Ruta de cebo:** la petición va primero a tu web. Si contesta 404 o 410, sale el cebo. Si contesta otra cosa, el visitante recibe esa respuesta. Por eso no hace falta decirle qué rutas usa tu web.
-3. **Lo demás:** proxy normal, en streaming.
+A 404 is remembered for 5 minutes, to avoid asking every time. A path that has answered anything else gets no decoy for 24 hours. Requests with a cookie or a key are always checked against the site.
 
-El 404 se recuerda 5 minutos para no preguntar cada vez. Una ruta que haya contestado otra cosa no lleva cebo durante 24 horas. Las visitas con cookie o clave siempre se consultan a la web.
+## Try it
 
-## Probarlo
-
-Necesita [Rust](https://rustup.rs). La demo usa además Python 3 y `curl`.
+You need [Rust](https://rustup.rs). The demo also uses Python 3 and `curl`.
 
 ```bash
-./demo/demo.sh             # levanta una web de juguete y pasa las comprobaciones
-./demo/demo.sh --abierto   # y la deja en marcha para verla en el navegador
+./demo/demo.sh             # starts a toy site and runs the checks
+./demo/demo.sh --abierto   # and leaves it running so you can open it in a browser
 ```
 
-Con tu web en local:
+With your own site, locally:
 
 ```bash
 cargo build --release
 CANARYWALL_UPSTREAM=http://127.0.0.1:3000 ./target/release/canarywall
 ```
 
-La web queda en `http://127.0.0.1:8080` y el panel, de solo lectura, en `http://127.0.0.1:8081/panel`.
+The site is at `http://127.0.0.1:8080` and the read-only panel at `http://127.0.0.1:8081/panel`.
 
-Con Docker, `ejemplos/cloudflare.toml` queda dentro como config; `--build-arg CANARYWALL_TOML=ruta` pone otra:
+With Docker, `examples/cloudflare.toml` is baked in as the config; `--build-arg CANARYWALL_TOML=path` picks another one:
 
 ```bash
 docker build -t canarywall .
 docker run -p 8080:8080 -e CANARYWALL_UPSTREAM=http://host.docker.internal:3000 canarywall
 ```
 
-Los tests: `cargo test`.
+Tests: `cargo test`.
 
-## Configurarlo
+## Configure it
 
-Copia `canarywall.example.toml` a `canarywall.toml`: lista todas las opciones con su valor por defecto. En `ejemplos/cloudflare.toml` hay un caso con Cloudflare y una plataforma delante.
+Copy `canarywall.example.toml` to `canarywall.toml`: it lists every option with its default. `examples/cloudflare.toml` covers a setup with Cloudflare and a hosting platform in front.
 
-| Familia | Rutas | Por defecto |
+| Family | Paths | On by default |
 |---|---|---|
-| `secretos` | `.env` y variantes, `.git/HEAD`, `.git/config`, `config.json`, `web.config`, `docker-compose.yml` | sí |
-| `copias` | `backup.zip`, `db.sql`, `dump.sql`, `*.bak` | sí |
-| `nube` | `.aws/credentials`, `.ssh/id_rsa`, `.npmrc`, `.kube/config`, `credentials.json` | sí |
-| `ia` | `/v1/models`, `/v1/chat/completions`, `/llm`, `/litellm`, `/.well-known/ai-plugin.json` | sí |
-| `ia_nativa` | Ollama (`/api/tags`, `/api/chat`, `/api/generate`…) y Anthropic (`/v1/messages`) nativos | **no** |
+| `secrets` | `.env` and variants, `.git/HEAD`, `.git/config`, `config.json`, `web.config`, `docker-compose.yml` | yes |
+| `copies` (backups) | `backup.zip`, `db.sql`, `dump.sql`, `*.bak` | yes |
+| `cloud` | `.aws/credentials`, `.ssh/id_rsa`, `.npmrc`, `.kube/config`, `credentials.json` | yes |
+| `ai` (AI) | `/v1/models`, `/v1/chat/completions`, `/llm`, `/litellm`, `/.well-known/ai-plugin.json` | yes |
+| `ai_native` | native Ollama (`/api/tags`, `/api/chat`, `/api/generate`…) and Anthropic (`/v1/messages`) | **no** |
 | `login` | `/wp-login.php`, `/wp-admin`, `/admin` | **no** |
 
-`ia_nativa` anuncia un LLM abierto sin canario (Ollama no pide clave), lo que atrae tráfico de *LLMjacking*. Útil en un laboratorio para estudiar a un atacante; en una web normal, mejor dejarlo apagado. La pasarela OpenAI con canario (`ia`) no depende de él.
+`ai_native` advertises an open, keyless LLM (Ollama needs no key), which attracts *LLMjacking* traffic. Handy in a lab to study an attacker; on a normal site, better left off. The canary-bearing OpenAI gateway (`ai`) does not depend on it.
 
-### Antes de encender `login`
+### Before you turn on `login`
 
-Esos cebos enseñan un formulario con contraseña en tu dominio. **Un rastreador antiphishing o un navegador pueden marcar toda tu web como peligrosa.** El muro no guarda lo que se teclea, pero desde fuera eso no se ve.
+Those decoys show a password form on your domain. **An anti-phishing crawler or a browser may flag your whole site as dangerous.** canarywall does not store what is typed, but nobody can tell that from the outside.
 
-## Canarios
+## Canaries
 
-En el primer arranque se genera un secreto en `canarywall.secreto`. Con él se firman claves `sk-…` que no abren nada. Cada visitante recibe la suya y la encuentra igual en todos los cebos durante 24 horas, como en una web de verdad; si su IP no es de fiar, cada toque lleva una distinta. El cebo dice que esa clave es para `/llm/v1`, una pasarela falsa del propio muro. Quien la use ahí recibe «cuota agotada» y salta la alerta, con el toque en que se la llevó.
+On first start it generates a secret in `canarywall.secret`. It uses that secret to sign `sk-…` keys that open nothing. Each visitor gets their own and finds the same one in every decoy for 24 hours, as on a real site; if their IP can't be trusted, each hit carries a different one. The decoy says the key is for `/llm/v1`, a fake gateway served by canarywall itself. Anyone who uses it there gets a "quota exceeded" error and triggers the alert, which includes the hit where the key was taken.
 
-- **No subas `canarywall.secreto` al repo:** quien lo tenga puede distinguir tus canarios.
-- **Sin disco persistente**, define `CANARYWALL_SECRETO` (32 caracteres o más). Si no, cada despliegue genera otro y los canarios ya entregados dejan de reconocerse.
-- **Solo avisan los canarios `sk-…` y solo si se usan contra tu web.** Las claves falsas de AWS, SSH, npm, Kubernetes, Git y Google no avisan: solo queda registrado que alguien pidió el fichero.
-- El webhook (`CANARYWALL_ALERTA_WEBHOOK`) recibe un JSON con `text`, `uso` y `fuga`. Sale un aviso por canario y hora, y 30 por minuto entre todos; si se pasa, llega uno que lo dice y el resto queda en el registro.
-- **Modo crédulo** (`credulo = true`, apagado por defecto): en lugar de «cuota agotada», a quien trae un canario le da una respuesta de IA falsa pero plausible (chat, completions, responses y `/v1/messages`), para que siga enredado y deje más rastro. La alerta salta igual.
+- **Don't commit `canarywall.secret`:** anyone who has it can tell your canaries apart.
+- **Without a persistent disk**, set `CANARYWALL_SECRET` (32 characters or more). Otherwise each deploy generates a new one, and canaries already handed out are no longer recognised.
+- **Only the `sk-…` canaries alert, and only when used against your site.** The fake AWS, SSH, npm, Kubernetes, Git and Google keys don't: you only get a record that someone asked for the file.
+- The webhook (`CANARYWALL_ALERT_WEBHOOK`) receives JSON with `text`, `usage` (who used the canary) and `leak` (who it was issued to). You get one alert per canary per hour, and at most 30 a minute overall; past that, one alert says so and the rest stay in the log.
+- **Credulous mode** (`credulous = true`, off by default): instead of "quota exceeded", a canary-bearer gets a fake but plausible AI reply (chat, completions, responses and `/v1/messages`), to keep them busy and leave more of a trail. The alert fires all the same.
 
 ## Prompts
 
-Muchos bots que llegan a `/v1/chat/completions` prueban con un prompt. Si lo enciendes, el muro lo guarda y lo enseña en la pestaña Prompts del panel, con el toque del que salió:
+Many bots that reach `/v1/chat/completions` try a prompt. If you turn this on, canarywall stores it and shows it in the panel's Prompts tab, along with the hit it came from:
 
 ```toml
-[captura]
-prompts = true   # o CANARYWALL_CAPTURA_PROMPTS=true
+[capture]
+prompts = true   # or CANARYWALL_CAPTURE_PROMPTS=true
 ```
 
-- **Qué guarda:** los mensajes con su rol, el modelo y los nombres de las herramientas. Entiende los formatos de OpenAI y Anthropic; de lo demás queda el principio, como texto. No guarda imágenes ni descomprime nada, y tapa las claves ajenas que reconoce.
-- **Cuánto:** lee 256 KB de cada petición y guarda 64 KB, 20 prompts por minuto y los últimos 500 (ajustable hasta 1 MB por petición). Al bot se le contesta siempre lo mismo.
-- **Dónde:** en `prompts.jsonl`, aparte del registro. No sale por stdout ni por el webhook, y se borra entero en el mismo plazo que la IP. Con `dias_datos_personales = 0` no se guarda nada.
-- **Si tu web tiene ahí una API de verdad**, lo que le mandan no se guarda: solo cuenta lo que acaba en un cebo.
-- **Son textos de atacantes.** No los pegues en un asistente de IA: pueden llevar instrucciones para él.
+- **What it stores:** the messages with their role, the model and the tool names. It understands the OpenAI and Anthropic formats; of anything else it keeps the beginning, as text. It does not store images or decompress anything, and it masks the third-party keys it recognises.
+- **How much:** it reads 256 KB of each request and stores 64 KB, 20 prompts a minute and the last 500 (tunable up to 1 MB per request). The bot always gets the same answer.
+- **Where:** in `prompts.jsonl`, separate from the log. It does not go to stdout or the webhook, and it is deleted whole after the same period as the IP. With `personal_data_days = 0` nothing is stored.
+- **If your site has a real API there**, what it receives is not stored: only what ends in a decoy counts.
+- **These texts come from attackers.** Don't paste them into an AI assistant: they may carry instructions for it.
 
-Viene apagado porque guardar lo que escribe un tercero es decisión tuya. Compruébalo antes con la política de privacidad de tu web.
+It is off by default because storing what a third party writes is your call. Check it against your site's privacy policy first.
 
-## Detrás de Cloudflare
+## Behind Cloudflare
 
-`CF-Connecting-IP` trae la IP del visitante, pero puede escribirla cualquiera que llegue a tu servidor sin pasar por Cloudflare. Por eso canarywall solo la cree si la petición trae una cabecera secreta que añade tu zona de Cloudflare:
+`CF-Connecting-IP` carries the visitor's IP, but anyone who reaches your server without going through Cloudflare can write it. So canarywall only believes it when the request carries a secret header added by your Cloudflare zone:
 
-1. Genera un secreto con `openssl rand -hex 32` y ponlo en `CANARYWALL_SECRETO_ORIGEN`.
-2. En Cloudflare, crea una *Request Header Transform Rule* para todas las peticiones: *Set static*, cabecera `x-origin-auth`, con ese valor. Está en todos los planes.
-3. Quita los dominios públicos que lleven a canarywall sin pasar por Cloudflare y, si tu plataforma lo permite, bloquea lo que llegue sin la cabecera.
+1. Generate a secret with `openssl rand -hex 32` and set it as `CANARYWALL_ORIGIN_SECRET`.
+2. In Cloudflare, create a *Request Header Transform Rule* for all requests: *Set static*, header `x-origin-auth`, with that value. It is available on every plan.
+3. Remove any public domain that reaches canarywall without going through Cloudflare and, if your platform allows it, block whatever arrives without the header.
 
-Sin el secreto, `CF-Connecting-IP` no se usa nunca. Con él, a quien no lo trae no se le cree ninguna cabecera: queda la IP de la conexión, y el evento lleva `ip_verificada: false`. El secreto no llega a tu web ni al log.
+Without the secret, `CF-Connecting-IP` is never used. With it, no header is believed from a request that lacks it: the connection's IP is used, and the event carries `ip_verified: false`. The secret never reaches your site or the log.
 
-No se comprueban los rangos de IP de Cloudflare a propósito. Con una plataforma en medio, la conexión que se ve es siempre la de la plataforma; y esas IP las comparten todos los clientes de Cloudflare, así que no prueban que la petición venga de tu zona.
+Cloudflare's IP ranges are deliberately not checked. With a platform in between, the connection always comes from the platform; and those IPs are shared by all Cloudflare customers, so they don't prove that a request came from your zone.
 
-La marca `cf-verified-bot` (planes Enterprise con Bot Management) también exige el secreto.
+The `cf-verified-bot` flag (Enterprise plans with Bot Management) also requires the secret.
 
 ## robots.txt
 
-Tu `robots.txt` pasa sin cambios. Si quieres que además liste los cebos, enciéndelo:
+Your `robots.txt` goes through unchanged. To list the decoys in it as well, turn this on:
 
 ```toml
 [robots]
-listar_cebos = true
+list_decoys = true
 ```
 
-Añade un `Disallow` por cada cebo que dé 404 en tu web; nunca una ruta que exista. Así un bot honesto los evita y quien los pide se delata. Viene apagado porque, con el código a la vista, esa lista delata que hay un muro, y los bots honestos no suelen pedir esas rutas.
+It adds one `Disallow` per decoy that is a 404 on your site, never a path that exists. Honest bots then avoid the decoys, and whoever requests them gives themselves away. It is off by default because, with the code being public, that list reveals that canarywall is running, and honest bots rarely ask for those paths anyway.
 
 ## Panel
 
-De solo lectura y en cinco pestañas:
+Read-only, in five tabs. The English version is at `/panel/en`:
 
-- **Vigilancia:** toques por hora, trampas, IP y canarios usados. Los últimos toques se ven de 50 en 50, hasta los 10.000 más recientes, y cada uno abre lo que recibió ese bot, con su clave.
-- **Prompts:** lo que escriben en el falso gateway, si enciendes la [captura](#prompts).
-- **Cebos:** todo el catálogo, cada uno activo o inactivo, con la respuesta que daría. La genera el propio muro al abrirla y no cuenta como toque.
-- **Configuración:** la que está en marcha, con las rutas permitidas y dónde se cambia cada cosa. De los secretos solo dice si están puestos. Los cambios se aplican al desplegar.
-- **Guía:** qué es cada cosa, en breve.
+- **Monitoring:** hits per hour, traps, IPs and used canaries. The latest hits are listed 50 at a time, up to the most recent 10,000, and each one opens what that bot received, with its key.
+- **Prompts:** what they write to the fake gateway, if you turn on [capture](#prompts).
+- **Decoys:** the whole catalogue, each one active or inactive, with the response it would give. canarywall itself generates it when you open it, and it does not count as a hit.
+- **Configuration:** the one in use, with the allowed routes and where to change each thing. For secrets, it only says whether they are set. Changes apply when you deploy.
+- **Guide:** what each thing is, in short.
 
-Escucha únicamente en loopback, así que nunca sale a internet. Para verlo en un servidor, abre un túnel SSH y entra en `http://127.0.0.1:8081/panel`:
+It only listens on loopback, so it never reaches the internet. To see it on a server, open an SSH tunnel and go to `http://127.0.0.1:8081/panel`:
 
 ```bash
-ssh -N -L 8081:127.0.0.1:8081 usuario@servidor
+ssh -N -L 8081:127.0.0.1:8081 user@server
 ```
 
-## Lo que conviene saber
+## Good to know
 
-- **La IP del visitante depende de lo que tengas delante.** Ajusta `[origen]`. Con Cloudflare hace falta además un secreto: ver [Detrás de Cloudflare](#detrás-de-cloudflare).
-- **El límite por IP es orientativo, no una defensa.** Ante la duda deja pasar. Sin `CANARYWALL_SECRETO_ORIGEN`, cualquiera lo esquiva mandando una cabecera como `X-Forwarded-For` con basura, salvo que declares `fuentes = ["conexion"]`. Y con más de 50.000 IP activas a la vez, las nuevas no se cuentan. Para frenar un ataque de verdad, usa el límite de Cloudflare o de tu plataforma.
-- **Datos personales:** el log guarda IP y user-agent 14 días (`dias_datos_personales`). De la query solo guarda los nombres de los parámetros, no los valores. Eso no alcanza a stdout, que conserva tu plataforma, ni a lo que se manda al webhook. Con 0 (o `CANARYWALL_DIAS_DATOS=0`) no se guardan en ningún sitio. Para repetirle a cada visitante su clave, su IP se recuerda además en memoria; con 0, tampoco. Comprueba que la política de privacidad de tu web lo cubra.
-- **Si tu web tiene una API en `/v1` o `/llm`**, añádela a las permitidas o apaga `ia`. El sondeo ya la respeta, pero si la primera respuesta que ve el muro es un 404, pondría un cebo hasta 5 minutos.
-- **Una página nueva cuya ruta coincida con un cebo** puede tardar 5 minutos en verse.
-- **Si tu web contesta 200 a todo** (algunas SPA), no saldrá ningún cebo.
-- **Si tu servidor ya bloquea esas rutas** con 403, o contesta 405 a los POST (habitual en servidores de ficheros), ahí tampoco hay cebo ni registro: solo cuentan 404 y 410.
-- **El muro es un punto único de fallo.** Si la web de detrás cae, da un 502 rápido. Si no puede escribir en disco, sigue y registra por stdout. Pero si se para el propio muro, se para la web: que la plataforma lo reinicie sola.
-- **Atiende 2.000 conexiones a la vez** y da 75 segundos para mandar las cabeceras (`[servidor]`). Quien pasa un minuto sin recoger su respuesta se desconecta.
-- **No hay** WebSockets, TLS de entrada ni rotación del log: es un solo fichero que guarda los últimos 100.000 toques (`max_eventos`) y borra los más viejos.
+- **The visitor's IP depends on what sits in front.** Set `[origin]` accordingly. Behind Cloudflare you also need a secret: see [Behind Cloudflare](#behind-cloudflare).
+- **The per-IP rate limit is a rough guide, not a defence.** When in doubt it lets requests through. Without `CANARYWALL_ORIGIN_SECRET`, anyone can dodge it by sending a junk `X-Forwarded-For` header, unless you declare `sources = ["connection"]`. And with more than 50,000 active IPs at once, new ones are not counted. To stop a real attack, use the rate limiting in Cloudflare or your platform.
+- **Personal data:** the log keeps IPs and user agents for 14 days (`personal_data_days`). From the query it only keeps parameter names, not their values. That does not cover stdout, which your platform keeps, or what goes to the webhook. With 0 (or `CANARYWALL_DATA_DAYS=0`) they are not stored anywhere. To give each visitor the same key again, their IP is also remembered in memory; with 0, it isn't. Check that your site's privacy policy covers this.
+- **If your site has an API under `/v1` or `/llm`**, add it to the allowed paths or turn off `ai`. The probe already respects it, but if the first answer canarywall sees is a 404, it would serve a decoy for up to 5 minutes.
+- **A new page whose path matches a decoy** can take 5 minutes to show up.
+- **If your site answers 200 to everything** (some SPAs do), you will get no decoys.
+- **If your server already blocks those paths** with a 403, or answers 405 to POST requests (common on file servers), there is no decoy or log entry there: only 404 and 410 count.
+- **canarywall is a single point of failure.** If the site behind it goes down, it returns a quick 502. If it can't write to disk, it carries on and logs to stdout. But if canarywall itself stops, so does the site: have your platform restart it automatically.
+- **It serves 2,000 connections at once** and allows 75 seconds to send the headers (`[server]`). A client that goes a minute without reading its response is disconnected.
+- **Not supported:** WebSockets, inbound TLS and log rotation: it is a single file that keeps the last 100,000 hits (`max_events`) and drops the oldest.
 
-## Autor
+## Author
 
 Saúl Rueda — [saulrueda.com](https://saulrueda.com) · [blog](https://saulrueda.com/blog) · [LinkedIn](https://www.linkedin.com/in/saulete)
 
-## Licencia
+## License
 
-**MIT OR Apache-2.0**: puedes usarlo con la licencia [MIT](LICENSE-MIT) o con la [Apache 2.0](LICENSE-APACHE), a tu elección.
+**MIT OR Apache-2.0**: licensed under either the [MIT license](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.
 
-Salvo que digas lo contrario, cualquier contribución que envíes para incluirla en el proyecto se publica con esa misma doble licencia, sin condiciones adicionales.
+Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in the work, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

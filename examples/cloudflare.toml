@@ -1,0 +1,23 @@
+# Example: visitor -> Cloudflare -> platform (Railway, Render, Fly...) -> canarywall -> site.
+# Anything not set here takes its default value; canarywall.example.toml lists them all.
+#
+# BEFORE USING IT, do these three things. Without them the recorded IP cannot be trusted:
+#
+# 1. Generate a secret (openssl rand -hex 32) and put it in CANARYWALL_ORIGIN_SECRET.
+# 2. In Cloudflare: Rules > Create rule > Request Header Transform Rule, for every request,
+#    "Set static", header x-origin-auth with that same value.
+# 3. Remove any public domain that reaches canarywall without going through Cloudflare (the
+#    *.up.railway.app and the like) and, if the platform allows it, block anything arriving without
+#    the secret header.
+#
+# Without a persistent disk, also set CANARYWALL_SECRET (32 characters or more): otherwise every
+# deploy generates another one and stops recognizing the canaries already handed out.
+upstream = "http://web.internal:8080"
+listen = "0.0.0.0:8080"
+panel = "127.0.0.1:8081"
+
+[origin]
+# CF-Connecting-IP is used only if the request carries the secret header.
+sources = ["cf-connecting-ip", "x-forwarded-for", "connection"]
+xff_hops = 2
+secret_header = "x-origin-auth"

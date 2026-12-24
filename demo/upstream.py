@@ -1,56 +1,56 @@
-"""Upstream de juguete: sirve demo/sitio y unas rutas para probar el proxy y el aviso."""
+"""Toy upstream: serves demo/sitio plus a few routes to exercise the proxy and the alert."""
 import hashlib, os, sys, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-SITIO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sitio")
-PUERTO, AVISOS = int(sys.argv[1]), sys.argv[2]  # AVISOS: donde deja lo que llega a /webhook
+SITE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sitio")
+PORT, ALERTS = int(sys.argv[1]), sys.argv[2]  # ALERTS: where it drops whatever reaches /webhook
 
 class H(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
-        super().__init__(*a, directory=SITIO, **k)
+        super().__init__(*a, directory=SITE, **k)
 
     def version_string(self):
-        return "Juguete/1.0"
+        return "Toy/1.0"
 
     def end_headers(self):
         self.send_header("X-Powered-By", "Trapo")
         super().end_headers()
 
-    def responde(self, estado, cuerpo):
-        self.send_response(estado)
+    def reply(self, status, body):
+        self.send_response(status)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(cuerpo)))
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(cuerpo)
+        self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/goteo":  # 4 trozos, uno cada medio segundo
+        if self.path == "/drip":  # 4 chunks, one every half second
             self.send_response(200)
             self.end_headers()
             for i in range(4):
-                self.wfile.write(b"trozo %d\n" % i)
+                self.wfile.write(b"chunk %d\n" % i)
                 self.wfile.flush()
                 time.sleep(0.5)
-        elif self.path == "/colgado":  # acepta y no contesta
+        elif self.path == "/hung":  # accepts and never answers
             time.sleep(40)
-        elif self.path == "/cabeceras":  # lo que ha recibido
-            self.responde(200, "".join(f"{k.lower()}: {v}\n" for k, v in self.headers.items()).encode())
-        elif self.path == "/credentials.json" and "sesion=1" in self.headers.get("Cookie", ""):
-            self.responde(200, b"real, solo con sesion")
+        elif self.path == "/headers":  # whatever it received
+            self.reply(200, "".join(f"{k.lower()}: {v}\n" for k, v in self.headers.items()).encode())
+        elif self.path == "/credentials.json" and "session=1" in self.headers.get("Cookie", ""):
+            self.reply(200, b"real, only with session")
         elif self.path == "/wp-login.php" and self.headers.get("Host") == "wp.example":
-            self.responde(200, b"WordPress real")
+            self.reply(200, b"real WordPress")
         else:
             super().do_GET()
 
     def do_POST(self):
-        datos = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         if self.path == "/webhook":
-            with open(AVISOS, "ab") as f:
-                f.write(datos + b"\n")
-            self.responde(200, b"ok")
+            with open(ALERTS, "ab") as f:
+                f.write(data + b"\n")
+            self.reply(200, b"ok")
         elif self.path != "/eco":
-            self.responde(404, b"no hay nada")
-        else:  # devuelve el hash de lo recibido
-            self.responde(200, hashlib.sha256(datos).hexdigest().encode())
+            self.reply(404, b"nothing here")
+        else:  # returns the hash of what it received
+            self.reply(200, hashlib.sha256(data).hexdigest().encode())
 
-ThreadingHTTPServer(("127.0.0.1", PUERTO), H).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

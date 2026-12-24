@@ -2,8 +2,10 @@ target
 .git
 .battuta-tmp
 eventos.jsonl*
+events.jsonl*
 prompts.jsonl*
 canarywall.secreto
+canarywall.secret
 .env*
 deploy
 canarywall.toml
