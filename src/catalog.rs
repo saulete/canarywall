@@ -272,8 +272,8 @@ impl Context<'_> {
         format!("{}-{}-4{}-a{}-{}", &h[..8], &h[8..12], &h[13..16], &h[17..20], &h[20..32])
     }
     /// Un nombre de host interno distinto en cada despliegue.
-    fn host(&self, rol: &str) -> String {
-        format!("{rol}-{}.internal", self.hex(rol, 4))
+    fn host(&self, role: &str) -> String {
+        format!("{role}-{}.internal", self.hex(role, 4))
     }
     fn db(&self) -> String {
         format!("postgres://app:{}@{}:5432/app", self.key("db", 20), self.host("db"))

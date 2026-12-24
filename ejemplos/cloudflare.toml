@@ -1,23 +1,23 @@
 # Ejemplo: visitante -> Cloudflare -> plataforma (Railway, Render, Fly...) -> canarywall -> web.
-# Lo que no aparece aquí toma el valor por defecto; canarywall.example.toml las lista todas.
+# Lo que no aparece aquí toma el value por defecto; canarywall.example.toml las lista todas.
 #
 # ANTES DE USARLO, haz estas tres cosas. Sin ellas la IP registrada no es de fiar:
 #
-# 1. Genera un secreto (openssl rand -hex 32) y ponlo en CANARYWALL_SECRETO_ORIGEN.
+# 1. Genera un secret (openssl rand -hex 32) y ponlo en CANARYWALL_ORIGIN_SECRET.
 # 2. En Cloudflare: Rules > Create rule > Request Header Transform Rule, para todas las peticiones,
-#    "Set static", cabecera x-origin-auth y ese mismo valor.
+#    "Set static", cabecera x-origin-auth y ese mismo value.
 # 3. Quita cualquier dominio público que lleve a canarywall sin pasar por Cloudflare (los
 #    *.up.railway.app y similares) y, si la plataforma lo permite, bloquea lo que llegue sin la
 #    cabecera secreta.
 #
-# Sin un disco persistente, define también CANARYWALL_SECRETO (32 caracteres o más): si no, cada
+# Sin un disco persistente, define también CANARYWALL_SECRET (32 caracteres o más): si no, cada
 # despliegue genera otro y deja de reconocer los canarios ya entregados.
 upstream = "http://web.internal:8080"
-escucha = "0.0.0.0:8080"
+listen = "0.0.0.0:8080"
 panel = "127.0.0.1:8081"
 
-[origen]
+[origin]
 # CF-Connecting-IP solo se usa si la petición trae la cabecera secreta.
-fuentes = ["cf-connecting-ip", "x-forwarded-for", "conexion"]
-xff_saltos = 2
-cabecera_secreta = "x-origin-auth"
+sources = ["cf-connecting-ip", "x-forwarded-for", "connection"]
+xff_hops = 2
+secret_header = "x-origin-auth"

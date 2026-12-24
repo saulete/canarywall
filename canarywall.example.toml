@@ -1,80 +1,80 @@
 # Plantilla: cópiala a canarywall.toml y cambia lo que necesites.
-# Todo tiene valor por defecto salvo `upstream`; aquí se ven esos valores.
-# Variables que pisan el fichero: CANARYWALL_UPSTREAM, CANARYWALL_SECRETO, CANARYWALL_ALERTA_WEBHOOK,
-# CANARYWALL_SECRETO_ORIGEN, CANARYWALL_DIAS_DATOS (`dias_datos_personales`), CANARYWALL_CAPTURA_PROMPTS y PORT (solo el puerto de `escucha`). CANARYWALL_CONFIG elige otro fichero.
+# Todo tiene value por defecto salvo `upstream`; aquí se ven esos valores.
+# Variables que pisan el file: CANARYWALL_UPSTREAM, CANARYWALL_SECRET, CANARYWALL_ALERT_WEBHOOK,
+# CANARYWALL_ORIGIN_SECRET, CANARYWALL_DATA_DAYS (`personal_data_days`), CANARYWALL_CAPTURE_PROMPTS y PORT (solo el puerto de `listen`). CANARYWALL_CONFIG elige otro file.
 upstream = "http://127.0.0.1:9000"   # la web real
-escucha = "127.0.0.1:8080"
+listen = "127.0.0.1:8080"
 panel = "127.0.0.1:8081"             # solo lectura y solo loopback
-secreto = "canarywall.secreto"             # se crea en el primer arranque; no lo subas al repo
+secret = "canarywall.secret"             # se crea en el primer started; no lo subas al repo
 
-# Rutas: "/exacta", "/carpeta/*" o "re:expresión" (tiene que casar la ruta entera).
-[permitidas]
-por_defecto = true   # robots.txt, sitemap.xml, favicon.ico, ACME, security.txt, /health, /_health
-rutas = []           # pasan siempre: sin cebo, sin sondeo y sin límite. P. ej. "/assets/*"
+# Rutas: "/exacta", "/carpeta/*" o "re:expresión" (tiene que casar la path entera).
+[allowed]
+defaults = true   # robots.txt, sitemap.xml, favicon.ico, ACME, security.txt, /health, /_health
+paths = []           # pasan siempre: sin decoy, sin probe y sin límite. P. ej. "/assets/*"
 
-# Un cebo solo sale si la web da 404 o 410 en esa ruta.
-[cebos]
-secretos = true      # .env y variantes, .git/config, config.json, web.config, docker-compose.yml
-copias = true        # backup.zip, db.sql, dump.sql, *.bak
-nube = true          # claves de AWS, SSH, npm, Kubernetes y credentials.json
-ia = true            # pasarela de IA falsa con canario: /v1/models, /v1/chat/completions, /llm, /litellm
-ia_nativa = false    # Ollama (/api/*) y Anthropic (/v1/messages) nativos. OJO: anuncian un LLM abierto
-                     # sin canario, que atrae tráfico de LLMjacking. Útil en un laboratorio, no en producción.
+# Un decoy solo sale si la web da 404 o 410 en esa path.
+[decoys]
+secrets = true      # .env y variantes, .git/config, config.json, web.config, docker-compose.yml
+copies = true        # backup.zip, db.sql, dump.sql, *.bak
+cloud = true          # claves de AWS, SSH, npm, Kubernetes y credentials.json
+ai = true            # pasarela de IA falsa con canary: /v1/models, /v1/chat/completions, /llm, /litellm
+ai_native = false    # Ollama (/api/*) y Anthropic (/v1/messages) nativos. OJO: anuncian un LLM abierto
+                     # sin canary, que atrae tráfico de LLMjacking. Útil en un laboratorio, no en producción.
 login = false        # formularios falsos. OJO: pueden marcar tu dominio como phishing (README)
 
-# Trampas propias, además del catálogo. La ruta, en minúsculas.
-# [[trampa]]
-# ruta = "/private/*"
-# cebo = "env"       # env, git-config, config-json, web-config, compose, zip, sql, aws, ssh,
+# Trampas custom, además del catálogo. La path, en minúsculas.
+# [[trap]]
+# path = "/private/*"
+# decoy = "env"       # env, git-config, config-json, web-config, compose, zip, sql, aws, ssh,
 # tarpit = false     # npmrc, kube, credentials-json, pasarela, ai-plugin, wordpress, consola
 
-[sondeo]
-cache_segundos = 300 # cuánto se recuerda que una ruta da 404
+[probe]
+cache_seconds = 300 # cuánto se recuerda que una path da 404
 
-[origen]
+[origin]
 # De dónde sale la IP del visitante, por orden: cf-connecting-ip | x-real-ip | x-forwarded-for |
-# conexion. Sin nada delante, pon ["conexion"]. Ejemplo con Cloudflare en ejemplos/.
-# fuentes = ["conexion"]
-xff_saltos = 1       # proxies de confianza que añaden una entrada a X-Forwarded-For
-# Cabecera con la que el proxy de delante demuestra que es él. Su valor (32 caracteres o más) va en
-# CANARYWALL_SECRETO_ORIGEN. Con él, sin la cabecera no vale ninguna otra; sin él, CF-Connecting-IP
+# connection. Sin nada delante, pon ["connection"]. Ejemplo con Cloudflare en ejemplos/.
+# sources = ["connection"]
+xff_hops = 1       # proxies de confianza que añaden una entrada a X-Forwarded-For
+# Cabecera con la que el proxy de delante demuestra que es él. Su value (32 caracteres o más) va en
+# CANARYWALL_ORIGIN_SECRET. Con él, sin la cabecera no vale ninguna otra; sin él, CF-Connecting-IP
 # no se usa nunca.
-cabecera_secreta = "x-origin-auth"
+secret_header = "x-origin-auth"
 
-[servidor]
-max_conexiones = 2000          # a la vez; las demás esperan su turno. 0: sin tope
-espera_cabeceras_segundos = 75 # para mandar las cabeceras, y lo que dura una conexión sin usar; más que
+[server]
+max_connections = 2000          # a la vez; las demás esperan su turno. 0: sin tope
+headers_timeout_seconds = 75 # para mandar las cabeceras, y lo que dura una conexión sin usar; más que
                                # el del proxy de delante, si lo hay (Railway, 60). 0: sin plazo
 
-[limite]
-por_minuto = 1200    # peticiones por IP; 0 lo apaga
-cabecera_bot_verificado = ""   # p. ej. "cf-verified-bot"; solo cuenta con la cabecera secreta
+[ratelimit]
+per_minute = 1200    # peticiones por IP; 0 lo apaga
+verified_bot_header = ""   # p. ej. "cf-verified-bot"; solo cuenta con la cabecera secreta
 
 [proxy]
-host = "original"    # original | upstream | un valor fijo
-espera_segundos = 60 # sin respuesta de la web: 502
+host = "original"    # original | upstream | un value fijo
+timeout_seconds = 60 # sin respuesta de la web: 502
 
-[tarpit]             # gotean las copias y el login
-trozo_bytes = 24
-pausa_ms = 400
-max_segundos = 20    # pasado este tiempo se entrega el resto de golpe
-max_conexiones = 50  # por encima, el cebo se sirve sin gotear
+[tarpit]             # gotean las copies y el login
+chunk_bytes = 24
+pause_ms = 400
+max_seconds = 20    # pasado este tiempo se entrega el resto de golpe
+max_connections = 50  # por encima, el decoy se sirve sin gotear
 
-[registro]
-fichero = "eventos.jsonl"
-dias_datos_personales = 14   # después se borran IP, user-agent y query (de la que solo se guardan los nombres); 0: no se guardan nunca
-max_eventos = 100000         # toques que se conservan; al pasarse un 10 %, se borran los más viejos
+[log]
+file = "eventos.jsonl"
+personal_data_days = 14   # después se borran IP, user-agent y query (de la que solo se guardan los nombres); 0: no se guardan nunca
+max_events = 100000         # hits que se conservan; al pasarse un 10 %, se borran los más viejos
 
-[alerta]
-# webhook = "https://..."    # mejor en CANARYWALL_ALERTA_WEBHOOK
-cada_minutos = 60    # como mucho un aviso por canario en este plazo; y 30 por minuto entre todos
+[alert]
+# webhook = "https://..."    # mejor en CANARYWALL_ALERT_WEBHOOK
+every_minutes = 60    # como mucho un aviso por canary en este plazo; y 30 por minuto entre todos
 
-[captura]            # lo que escriben los bots en el falso gateway de IA
+[capture]            # lo que escriben los bots en el falso gateway de IA
 prompts = false      # antes de encenderlo, revisa la política de privacidad de tu web (README)
-fichero = "prompts.jsonl"
-max_lectura_bytes = 262144   # de cada petición; 1 MB como mucho
-max_guardado_bytes = 65536   # de cada prompt; lo que sobra se quita del centro
-max_prompts = 500            # se borran los más viejos, y todos a los `dias_datos_personales`
+file = "prompts.jsonl"
+max_read_bytes = 262144   # de cada petición; 1 MB como mucho
+max_stored_bytes = 65536   # de cada prompt; lo que sobra se quita del centro
+max_prompts = 500            # se borran los más viejos, y todos a los `personal_data_days`
 
 [robots]
-listar_cebos = false # true añade a robots.txt un Disallow por cada cebo, pero delata el muro
+list_decoys = false # true añade a robots.txt un Disallow por cada decoy, pero delata el muro

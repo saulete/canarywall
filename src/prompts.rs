@@ -100,7 +100,7 @@ pub enum Key {
 #[derive(Serialize, Deserialize, Default, Debug)]
 #[serde(default)]
 pub struct Message {
-    pub rol: String,
+    pub role: String,
     pub text: String,
     /// Mensajes que había justo antes y no se han guardado, por falta de sitio.
     pub omitidos: usize,
@@ -355,7 +355,7 @@ impl Copia {
             };
             p.herramientas = v["tools"].as_array().into_iter().flatten().filter_map(name).take_while(cabe).collect();
             p.n_mensajes = messages.len();
-            let messages = messages.into_iter().map(|(rol, t)| (principio(&limpia(&rol), 32).to_string(), limpia(&t))).collect();
+            let messages = messages.into_iter().map(|(role, t)| (principio(&limpia(&role), 32).to_string(), limpia(&t))).collect();
             (p.messages, p.recortado) = reparte(messages, max - gastado.min(max / 4));
         } else {
             let text = limpia(&String::from_utf8_lossy(&self.body));
@@ -373,7 +373,7 @@ fn comprimido(cab: &HeaderMap) -> bool {
     cab.get(header::CONTENT_ENCODING).is_some_and(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"))
 }
 
-/// (rol, texto) de cada mensaje, en orden. Entiende OpenAI (chat, completions y responses) y Anthropic.
+/// (role, texto) de cada mensaje, en orden. Entiende OpenAI (chat, completions y responses) y Anthropic.
 fn messages(v: &Value) -> Vec<(String, String)> {
     let mut m = Vec::new();
     for k in ["system", "instructions"] {
@@ -386,14 +386,14 @@ fn messages(v: &Value) -> Vec<(String, String)> {
             Value::Null => {}
             Value::Array(lista) if lista.iter().any(|x| x["role"].is_string()) => {
                 m.extend(lista.iter().map(|x| {
-                    let rol = x["role"].as_str().or(x["type"].as_str()).unwrap_or("?");
+                    let role = x["role"].as_str().or(x["type"].as_str()).unwrap_or("?");
                     let mut t = if x["content"].is_null() { String::new() } else { text(&x["content"]) };
                     let uses = x["tool_calls"].as_array().into_iter().flatten().chain(x["name"].is_string().then_some(x));
                     for u in uses.filter(|u| !u["function"].is_null() || !u["arguments"].is_null()) {
                         t += if t.is_empty() { "" } else { "\n" };
                         t += &pieza(u);
                     }
-                    (rol.to_string(), t)
+                    (role.to_string(), t)
                 }));
             }
             otro => m.push(("user".into(), text(otro))),
@@ -435,10 +435,10 @@ fn pieza(v: &Value) -> String {
 /// Reparte el sitio: primero el que abre (suele ser el de sistema) y el último del usuario; luego, los más
 /// recientes. A lo que no cabe entero se le quita el centro.
 fn reparte(m: Vec<(String, String)>, max: usize) -> (Vec<Message>, bool) {
-    /// Lo que ocupa cada uno en el fichero además del texto, con el rol.
+    /// Lo que ocupa cada uno en el fichero además del texto, con el role.
     const FIJO: usize = 80;
     let n = m.len();
-    let ultimo = m.iter().rposition(|(rol, _)| rol == "user").unwrap_or(n - 1);
+    let ultimo = m.iter().rposition(|(role, _)| role == "user").unwrap_or(n - 1);
     let orden = [0, ultimo].into_iter().chain((0..n).rev().filter(|i| *i != 0 && *i != ultimo));
     let mut elegidos: Vec<Option<String>> = vec![None; n];
     let (mut queda, mut recortado) = (max, false);
@@ -459,9 +459,9 @@ fn reparte(m: Vec<(String, String)>, max: usize) -> (Vec<Message>, bool) {
         elegidos[i] = Some(t);
     }
     let (mut salida, mut omitidos) = (Vec::new(), 0);
-    for ((rol, _), t) in m.into_iter().zip(elegidos) {
+    for ((role, _), t) in m.into_iter().zip(elegidos) {
         match t {
-            Some(text) => salida.push(Message { rol, text, omitidos: std::mem::take(&mut omitidos) }),
+            Some(text) => salida.push(Message { role, text, omitidos: std::mem::take(&mut omitidos) }),
             None => omitidos += 1,
         }
     }
@@ -560,7 +560,7 @@ fn crea(file: &str) -> std::io::Result<File> {
 
 /// Para la lista del panel: lo último que pidió el usuario.
 pub fn resumen(p: &Prompt) -> Value {
-    let ultimo = p.messages.iter().rev().find(|m| m.rol == "user").or(p.messages.last());
+    let ultimo = p.messages.iter().rev().find(|m| m.role == "user").or(p.messages.last());
     let text = ultimo.map_or("", |m| &m.text);
     let principio: String = corto(text, 1000).split_whitespace().collect::<Vec<_>>().join(" ");
     json!({
@@ -593,7 +593,7 @@ mod tests {
     }
 
     fn conversacion(p: &Prompt) -> Vec<(&str, &str)> {
-        p.messages.iter().map(|m| (m.rol.as_str(), m.text.as_str())).collect()
+        p.messages.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect()
     }
 
     #[test]
@@ -718,7 +718,7 @@ mod tests {
         Prompt {
             id: n.to_string(),
             time: (Local::now() - TimeDelta::days(dias)).to_rfc3339(),
-            messages: vec![Message { rol: "user".into(), text: format!("texto {n}"), omitidos: 0 }],
+            messages: vec![Message { role: "user".into(), text: format!("texto {n}"), omitidos: 0 }],
             ..Default::default()
         }
     }
