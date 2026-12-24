@@ -32,7 +32,7 @@ use crate::{
 pub const ALIVE: Duration = Duration::from_secs(24 * 3600);
 const MAX_CACHE: usize = 10_000;
 /// With these, a site can answer as if another path or another host had been requested.
-const CAMBIAN_LA_RUTA: [&str; 7] = [
+const REWRITE_THE_ROUTE: [&str; 7] = [
     "x-forwarded-host",
     "x-forwarded-proto",
     "x-forwarded-prefix",
@@ -121,9 +121,9 @@ impl Visit {
 
     /// That it is missing holds only for an identical request: otherwise a forced 404 would hide the real page.
     fn as_missing(&self) -> Fingerprint {
-        let cambian = CAMBIAN_LA_RUTA.map(|n| join(&self.headers, n).unwrap_or_default().into_bytes());
+        let rewrites = REWRITE_THE_ROUTE.map(|n| join(&self.headers, n).unwrap_or_default().into_bytes());
         let parts = self.parts();
-        fingerprint(parts.iter().chain([&self.query]).chain(&cambian).map(Vec::as_slice))
+        fingerprint(parts.iter().chain([&self.query]).chain(&rewrites).map(Vec::as_slice))
     }
 }
 
@@ -322,7 +322,7 @@ impl Traps {
             self.alert.clone().canary_used(event, self.log.clone());
         }
 
-        let largo = r.body.len();
+        let len = r.body.len();
         let slot = t
             .tarpit
             .then(|| self.slots.clone().try_acquire_owned().ok())
@@ -335,7 +335,7 @@ impl Traps {
             r.headers.push(("content-type", r.kind.into()));
         }
         if r.status != StatusCode::NOT_MODIFIED {
-            r.headers.push(("content-length", largo.to_string()));
+            r.headers.push(("content-length", len.to_string()));
         }
         let mut resp = Response::new(body);
         *resp.status_mut() = r.status;

@@ -1,10 +1,6 @@
 # canarywall
 
-[Español](README.md) · **English**
-
 A lightweight reverse proxy in Rust that sits in front of a website. Normal traffic goes straight through. On paths that only a scanner asks for (`/.env`, `/.git/config`, `/backup.zip`...) it answers with a believable decoy, logs the hit and, if anyone uses the fake key they took, alerts you.
-
-Config keys, comments and log fields are in Spanish for now.
 
 > It is one more layer of defence: it does not replace a WAF or a properly locked-down site.
 

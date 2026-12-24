@@ -5,8 +5,10 @@ node_modules/
 
 /target
 eventos.jsonl*
+events.jsonl*
 prompts.jsonl*
 .battuta-tmp/
 canarywall.secreto
+canarywall.secret
 /canarywall.toml
 /deploy/

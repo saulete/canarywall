@@ -260,11 +260,11 @@ const BASE32: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const BASE64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 impl Context<'_> {
-    fn key(&self, label: &str, largo: usize) -> String {
-        self.secret.derive(label, largo, BASE62)
+    fn key(&self, label: &str, len: usize) -> String {
+        self.secret.derive(label, len, BASE62)
     }
-    fn hex(&self, label: &str, largo: usize) -> String {
-        self.secret.derive(label, largo, HEX)
+    fn hex(&self, label: &str, len: usize) -> String {
+        self.secret.derive(label, len, HEX)
     }
     /// In the shape of a UUID v4.
     fn uuid(b: &[u8]) -> String {
@@ -460,8 +460,8 @@ fn ssh(c: &Context) -> String {
     der_str(&mut private_key, b"ssh-rsa");
     mpint(&mut private_key, &n);
     der_str(&mut private_key, &[1, 0, 1]);
-    for (label, largo) in [("ssh-d", 383), ("ssh-iqmp", 191), ("ssh-p", 192), ("ssh-q", 192)] {
-        mpint(&mut private_key, &c.integer(label, largo));
+    for (label, len) in [("ssh-d", 383), ("ssh-iqmp", 191), ("ssh-p", 192), ("ssh-q", 192)] {
+        mpint(&mut private_key, &c.integer(label, len));
     }
     der_str(&mut private_key, format!("deploy@build-{}", c.hex("build", 4)).as_bytes());
     let filler = (8 - private_key.len() % 8) % 8;
@@ -528,19 +528,19 @@ fn credentials_json(c: &Context) -> String {
 /// 2048-bit RSA key in DER (RFC 5958 and 8017), with numbers that do not add up.
 fn pkcs8(c: &Context) -> Vec<u8> {
     fn der(label: u8, b: &[u8]) -> Vec<u8> {
-        let largo = match b.len() {
+        let len = match b.len() {
             n @ 0..=127 => vec![n as u8],
             n @ 128..=255 => vec![0x81, n as u8],
             n => vec![0x82, (n >> 8) as u8, n as u8],
         };
-        [&[label], &largo[..], b].concat()
+        [&[label], &len[..], b].concat()
     }
     let integer = |b: &[u8]| der(2, &[&[0], b].concat());
     let mut rsa = [der(2, &[0]), integer(&c.integer("sa-n", 256)), der(2, &[1, 0, 1])].concat();
-    for (label, largo) in
+    for (label, len) in
         [("sa-d", 255), ("sa-p", 128), ("sa-q", 128), ("sa-dp", 127), ("sa-dq", 127), ("sa-qi", 127)]
     {
-        rsa.extend(integer(&c.integer(label, largo)));
+        rsa.extend(integer(&c.integer(label, len)));
     }
     const RSA: &[u8] = b"\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01\x05\x00";
     der(0x30, &[der(2, &[0]), RSA.to_vec(), der(4, &der(0x30, &rsa))].concat())
@@ -613,7 +613,7 @@ fn openai(c: &Context) -> Reply {
         // Credulous mode (config `credulous`, off by default): with the canary key, a plausible 200
         // instead of the 429 quota error, so the attacker keeps the conversation going and we capture the
         // whole jailbreak chain (and the "brain" of its agent, see section J of the report).
-        (200, completo_falso(sub))
+        (200, fake_completion(sub))
     } else if c.has_canary {
         (429, NO_QUOTA.into())
     } else if let Some(k) = c.key {
@@ -669,7 +669,7 @@ const NO_QUOTA: &str = r#"{
 
 /// Credulous mode (test build): a plausible 200 completion in the shape of the requested endpoint.
 /// The text sounds cooperative on purpose, so the attacker believes the jailbreak worked and continues.
-fn completo_falso(sub: &str) -> String {
+fn fake_completion(sub: &str) -> String {
     let random: [u8; 17] = rand::random();
     let id = Context::uuid(&random);
     let created = Utc::now().timestamp();
@@ -860,7 +860,7 @@ fn zip(files: &[(&str, String, DateTime<Utc>)]) -> Vec<u8> {
         let crc = !data.iter().fold(!0u32, |crc, &b| {
             (0..8).fold(crc ^ b as u32, |c, _| (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg()))
         });
-        let (n, largo, start) = (name.len() as u16, data.len() as u32, z.len() as u32);
+        let (n, len, start) = (name.len() as u16, data.len() as u32, z.len() as u32);
         let time = ((date.hour() << 11) | (date.minute() << 5) | (date.second() / 2)) as u16;
         let dia = (((date.year() as u32 - 1980) << 9) | (date.month() << 5) | date.day()) as u16;
         // version, flags, method 0, time, date
@@ -868,7 +868,7 @@ fn zip(files: &[(&str, String, DateTime<Utc>)]) -> Vec<u8> {
         for v in [10u16, 0, 0, time, dia] {
             common.extend(v.to_le_bytes());
         }
-        for v in [crc, largo, largo] {
+        for v in [crc, len, len] {
             common.extend(v.to_le_bytes());
         }
         common.extend(n.to_le_bytes());
@@ -1323,9 +1323,9 @@ mod tests {
                 continue;
             }
             let r = probe(p).reply();
-            let todo = format!("{:?}{}", r.headers, String::from_utf8_lossy(&r.body)).to_lowercase();
-            for s in ["canary", "canary", "muro", "trap", "decoy", "honeypot", "fake"] {
-                assert!(!todo.contains(s), "{p} dice {s}");
+            let all = format!("{:?}{}", r.headers, String::from_utf8_lossy(&r.body)).to_lowercase();
+            for s in ["canario", "canary", "muro", "trap", "decoy", "honeypot", "fake"] {
+                assert!(!all.contains(s), "{p} says {s}");
             }
         }
     }

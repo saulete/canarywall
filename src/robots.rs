@@ -55,16 +55,16 @@ impl Robots {
         origin: &Origin,
         mut req: Request,
     ) -> Response {
-        let leer = matches!(*req.method(), Method::GET | Method::HEAD);
-        let decoys = if self.cfg.list_decoys && leer {
-            self.ausentes(proxy, req.headers(), origin.reliable).await
+        let readable = matches!(*req.method(), Method::GET | Method::HEAD);
+        let decoys = if self.cfg.list_decoys && readable {
+            self.missing(proxy, req.headers(), origin.reliable).await
         } else {
             Vec::new()
         };
         if decoys.is_empty() {
             return proxy.forward(url, origin, req).await;
         }
-        let es_head = req.method() == Method::HEAD;
+        let is_head = req.method() == Method::HEAD;
         for n in [
             header::IF_NONE_MATCH,
             header::IF_MODIFIED_SINCE,
@@ -74,14 +74,14 @@ impl Robots {
             req.headers_mut().remove(n);
         }
         let mut resp = proxy.forward(url, origin, req).await;
-        let bloque = format!("User-agent: *\n{}", decoys.concat());
+        let block = format!("User-agent: *\n{}", decoys.concat());
 
         if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::GONE) {
-            let mut nueva = Response::new(Body::from(bloque));
+            let mut fresh = Response::new(Body::from(block));
             let kind = HeaderValue::from_static("text/plain; charset=utf-8");
-            nueva.headers_mut().insert(header::CONTENT_TYPE, kind);
-            proxy.set_fingerprint(nueva.headers_mut());
-            return nueva;
+            fresh.headers_mut().insert(header::CONTENT_TYPE, kind);
+            proxy.set_fingerprint(fresh.headers_mut());
+            return fresh;
         }
         let headers = resp.headers();
         let empieza = |n, v: &[u8]| headers.get(n).is_some_and(|t: &HeaderValue| t.as_bytes().starts_with(v));
@@ -99,20 +99,20 @@ impl Robots {
         for n in [header::CONTENT_LENGTH, header::ETAG, header::LAST_MODIFIED, header::ACCEPT_RANGES] {
             resp.headers_mut().remove(n);
         }
-        if es_head {
+        if is_head {
             return resp;
         }
         let (parts, body) = resp.into_parts();
         let read_buf = timeout(Duration::from_secs(10), axum::body::to_bytes(body, MAX_BYTES)).await;
         let Ok(Ok(original)) = read_buf else {
-            return proxy.error_502("robots.txt a medias");
+            return proxy.error_502("partial robots.txt");
         };
-        let text = [&original[..], b"\n\n", bloque.as_bytes()].concat();
+        let text = [&original[..], b"\n\n", block.as_bytes()].concat();
         Response::from_parts(parts, Body::from(text))
     }
 
     /// Disallow lines for the decoys that right now return 404 on the upstream.
-    async fn ausentes(&self, proxy: &Proxy, headers: &HeaderMap, reliable: bool) -> Vec<String> {
+    async fn missing(&self, proxy: &Proxy, headers: &HeaderMap, reliable: bool) -> Vec<String> {
         let host = headers.get(header::HOST).map(|h| h.as_bytes().to_vec()).unwrap_or_default();
         // If a probe is already running, this robots.txt is served as-is.
         let Ok(mut status) = self.status.try_lock() else {
@@ -127,12 +127,12 @@ impl Robots {
             return Vec::new();
         }
         status.last = Some(Instant::now());
-        let sondeos = self.paths.iter().map(|r| async move {
-            let falta = timeout(Duration::from_secs(5), proxy.gives_404(r, headers, reliable)).await;
+        let probes = self.paths.iter().map(|r| async move {
+            let absent = timeout(Duration::from_secs(5), proxy.gives_404(r, headers, reliable)).await;
             // The $ avoids hiding real paths that merely start the same (/llm and /llms.txt).
-            (falta == Ok(true)).then(|| format!("Disallow: {r}$\n"))
+            (absent == Ok(true)).then(|| format!("Disallow: {r}$\n"))
         });
-        let list: Vec<String> = join_all(sondeos).await.into_iter().flatten().collect();
+        let list: Vec<String> = join_all(probes).await.into_iter().flatten().collect();
         if status.by_host.len() >= 100 {
             status.by_host.clear();
         }

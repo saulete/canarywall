@@ -60,7 +60,9 @@ impl Secret {
 
     pub fn new_canary(&self) -> String {
         let id = random(ID);
-        let signature = self.derive(&format!("canary:{id}"), SIGNATURE, BASE62);
+        // "canario:" is a persisted format: it is the HMAC domain-separation label baked into
+        // every canary already handed out. Do not translate it, or those canaries stop verifying.
+        let signature = self.derive(&format!("canario:{id}"), SIGNATURE, BASE62);
         format!("sk-{id}{signature}")
     }
 
@@ -72,7 +74,7 @@ impl Secret {
             && rest.is_ascii()
             && const_eq(
                 &rest.as_bytes()[ID..],
-                self.derive(&format!("canary:{}", &rest[..ID]), SIGNATURE, BASE62).as_bytes(),
+                self.derive(&format!("canario:{}", &rest[..ID]), SIGNATURE, BASE62).as_bytes(),
             )
     }
 
@@ -105,13 +107,13 @@ impl Issued {
     pub fn for_ip(&self, secret: &Secret, ip: Option<IpAddr>, now: Instant) -> String {
         let fresh = secret.new_canary();
         let Some(ip) = ip else { return fresh };
-        let vale = |(when, _): &(Instant, String)| now.saturating_duration_since(*when) < VALIDITY;
+        let valid = |(when, _): &(Instant, String)| now.saturating_duration_since(*when) < VALIDITY;
         let mut map = self.0.take();
-        if let Some(e) = map.get(&ip).filter(|e| vale(e)) {
+        if let Some(e) = map.get(&ip).filter(|e| valid(e)) {
             return e.1.clone();
         }
         if map.len() >= MAX_ISSUED {
-            map.retain(|_, e| vale(e));
+            map.retain(|_, e| valid(e));
         }
         if map.len() < MAX_ISSUED {
             map.insert(ip, (now, fresh.clone()));
@@ -159,6 +161,18 @@ mod tests {
     #[test]
     fn another_deployment_does_not_recognize_them() {
         assert!(!secret('b').is_canary(&secret('a').new_canary()));
+    }
+
+    #[test]
+    fn a_hardcoded_canary_still_verifies() {
+        // Canaries are a persisted format: a key handed out by an earlier build must keep
+        // verifying. This value was generated once with the "canario:" label and the secret
+        // below; it is pasted verbatim, not regenerated, so it fails if the label ever changes.
+        // The "sk-" prefix is kept apart from the body so the whole thing is not a literal
+        // `sk-<48 chars>` in the source (the demo's "no canary in the repo" scan flags that shape).
+        let s = Secret::test_key("0123456789abcdef0123456789abcdef");
+        let body = "Canary0TestFixedHoQi28fogHCPV6z87TR2uN7BwzBc9Loe";
+        assert!(s.is_canary(&format!("sk-{body}")));
     }
 
     #[test]

@@ -23,7 +23,7 @@
   <div class="tabs" role="tablist" aria-label="Apartados del panel">
     <button role="tab" id="t-vigilancia" aria-controls="p-vigilancia" aria-selected="true">Vigilancia</button>
     <button role="tab" id="t-prompts" aria-controls="p-prompts" aria-selected="false" tabindex="-1">Prompts</button>
-    <button role="tab" id="t-cebos" aria-controls="p-cebos" aria-selected="false" tabindex="-1">Cebos</button>
+    <button role="tab" id="t-decoys" aria-controls="p-decoys" aria-selected="false" tabindex="-1">Cebos</button>
     <button role="tab" id="t-config" aria-controls="p-config" aria-selected="false" tabindex="-1">Configuración</button>
     <button role="tab" id="t-guia" aria-controls="p-guia" aria-selected="false" tabindex="-1">Guía</button>
   </div>
@@ -35,11 +35,11 @@
   </div>
 
   <div class="kpis">
-    <div class="kpi"><div class="n" id="toques">–</div><div class="l">Toques de trampa</div>
+    <div class="kpi"><div class="n" id="hits">–</div><div class="l">Toques de trampa</div>
       <div class="desc">Peticiones a rutas que ningún visitante real pide (p. ej. <span class="mono">/.env</span>). Cada una recibió un cebo.</div></div>
     <div class="kpi"><div class="n" id="entregados">–</div><div class="l">Canarios entregados</div>
       <div class="desc">Veces que el muro sirvió una clave falsa dentro de un cebo, esperando que alguien pique.</div></div>
-    <div class="kpi"><div class="n" id="usos">–</div><div class="l">Canarios usados</div>
+    <div class="kpi"><div class="n" id="uses">–</div><div class="l">Canarios usados</div>
       <div class="desc">Veces que alguien intentó usar una de esas claves falsas. Esto es lo que dispara la alerta.</div></div>
     <div class="kpi"><div class="n" id="ips-distintas">–</div><div class="l">IPs distintas</div>
       <div class="desc">Direcciones distintas que tocaron alguna trampa en el periodo.</div></div>
@@ -62,22 +62,22 @@
   <div class="card">
     <h2 id="t-toques">Últimos toques <span class="hint">· pulsa una fila para ver qué le devolvió el muro a ese bot</span></h2>
     <div class="listhead" aria-hidden="true"><span class="time">Hora</span><span class="ip">IP</span><span class="conn">Conexión</span><span class="method">Mét.</span><span class="route">Ruta</span><span class="ua">Navegador</span><span class="fin">Estado</span></div>
-    <div class="rows" id="ultimos" role="group" aria-labelledby="t-toques"></div>
+    <div class="rows" id="latest" role="group" aria-labelledby="t-toques"></div>
     <div class="more"><span class="count" id="cuantos" role="status"></span><button id="mas" hidden>Ver más</button></div>
   </div>
   </section>
 
   <section role="tabpanel" id="p-prompts" aria-labelledby="t-prompts" tabindex="0" hidden>
-  <div class="aviso ojo"><p><b>Esto lo ha escrito un atacante.</b> No lo pegues en un asistente de IA: puede traer instrucciones para él.</p><p id="captura" role="status"></p></div>
+  <div class="aviso ojo"><p><b>Esto lo ha escrito un atacante.</b> No lo pegues en un asistente de IA: puede traer instrucciones para él.</p><p id="capture" role="status"></p></div>
   <div class="card">
     <h2 id="t-lista-prompts">Lo que escriben en el falso gateway <span class="hint">· pulsa una fila para ver la conversación</span></h2>
-    <div class="listhead prm" aria-hidden="true"><span class="time">Hora</span><span class="ip">IP</span><span class="modelo">Modelo</span><span class="texto">Prompt</span><span class="cuenta">Mensajes</span><span class="clave">Clave</span></div>
+    <div class="listhead prm" aria-hidden="true"><span class="time">Hora</span><span class="ip">IP</span><span class="model">Modelo</span><span class="text">Prompt</span><span class="cuenta">Mensajes</span><span class="key">Clave</span></div>
     <div class="rows" id="prompts" role="group" aria-labelledby="t-lista-prompts"></div>
     <div class="more"><span class="count" id="cuantos-prompts" role="status"></span><button id="mas-prompts" hidden>Ver más</button></div>
   </div>
   </section>
 
-  <section role="tabpanel" id="p-cebos" aria-labelledby="t-cebos" tabindex="0" hidden>
+  <section role="tabpanel" id="p-decoys" aria-labelledby="t-decoys" tabindex="0" hidden>
   <div class="card">
     <h2>Qué devuelve cada cebo <span class="hint">· pulsa uno para ver la respuesta que recibe el bot</span></h2>
     <p class="nota"><span id="activos"></span> Los <b>inactivos</b> no se sirven a nadie: el bot recibe lo que diga la web, y por eso nunca salen en «Últimos toques».</p>
@@ -86,10 +86,10 @@
   </section>
 
   <section role="tabpanel" id="p-config" aria-labelledby="t-config" tabindex="0" hidden>
-  <div class="aviso"><p><b>Solo lectura.</b> Es la configuración con la que está funcionando el muro. Para cambiar algo, edita lo que dice cada línea y vuelve a desplegar.</p><p id="arranque" role="status"></p></div>
-  <div class="card"><h2>Cebos <span class="hint">· por familias</span></h2><dl class="ajustes" id="c-familias"></dl></div>
-  <div class="card"><h2>Rutas permitidas <span class="hint">· pasan siempre a la web: sin cebo, sin sondeo y sin límite</span></h2><dl class="ajustes" id="c-permitidas"></dl></div>
-  <div id="c-secciones"></div>
+  <div class="aviso"><p><b>Solo lectura.</b> Es la configuración con la que está funcionando el muro. Para cambiar algo, edita lo que dice cada línea y vuelve a desplegar.</p><p id="started" role="status"></p></div>
+  <div class="card"><h2>Cebos <span class="hint">· por familias</span></h2><dl class="ajustes" id="c-families"></dl></div>
+  <div class="card"><h2>Rutas permitidas <span class="hint">· pasan siempre a la web: sin cebo, sin sondeo y sin límite</span></h2><dl class="ajustes" id="c-allowed"></dl></div>
+  <div id="c-sections"></div>
   </section>
 
   <section role="tabpanel" id="p-guia" aria-labelledby="t-guia" tabindex="0" hidden>

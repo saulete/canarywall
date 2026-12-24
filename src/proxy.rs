@@ -160,8 +160,8 @@ impl Proxy {
             headers.remove("x-forwarded-host");
             // The scheme is set by the platform on every request, and removing it could loop
             // a site that redirects to https. Only what is not a scheme is dropped.
-            let vale = |v: &HeaderValue| [&b"http"[..], b"https"].contains(&v.as_bytes());
-            if !headers.get_all("x-forwarded-proto").iter().all(vale) {
+            let valid = |v: &HeaderValue| [&b"http"[..], b"https"].contains(&v.as_bytes());
+            if !headers.get_all("x-forwarded-proto").iter().all(valid) {
                 headers.remove("x-forwarded-proto");
             }
         }

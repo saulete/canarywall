@@ -251,7 +251,7 @@ impl Prompts {
         if lines.len() == text.lines().count() {
             return Ok(());
         }
-        let fresh = format!("{}.nuevo", self.cfg.file);
+        let fresh = format!("{}.new", self.cfg.file);
         let mut f = create_file(&fresh)?;
         for l in &lines {
             f.write_all(l.as_bytes())?;

@@ -59,18 +59,18 @@ enum Trigger {
 
 impl Status {
     fn due(&mut self, canary: &str, deadline: Duration, now: Instant) -> Trigger {
-        let hace = |t: &Instant| now.saturating_duration_since(*t);
-        if self.alerted.get(canary).is_some_and(|t| hace(t) < deadline) {
+        let ago = |t: &Instant| now.saturating_duration_since(*t);
+        if self.alerted.get(canary).is_some_and(|t| ago(t) < deadline) {
             return Trigger::Skip;
         }
-        let (start, n) = self.minute.filter(|(t, _)| hace(t) < MINUTE).unwrap_or((now, 0));
+        let (start, n) = self.minute.filter(|(t, _)| ago(t) < MINUTE).unwrap_or((now, 0));
         self.minute = Some((start, n.saturating_add(1)));
         if n >= PER_MINUTE {
             // It does not mark itself as alerted: if used again after the minute, it alerts.
             return if n == PER_MINUTE { Trigger::FireAtCap } else { Trigger::Skip };
         }
         // With the per-minute cap, only one window's worth fits here.
-        self.alerted.retain(|_, t| hace(t) < deadline);
+        self.alerted.retain(|_, t| ago(t) < deadline);
         self.alerted.insert(canary.into(), now);
         Trigger::Fire
     }

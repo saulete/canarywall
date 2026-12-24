@@ -330,8 +330,8 @@ mod tests {
             r.record(&mut Event { canary: Some(c.to_string()), path: format!("/f{n}"), ..Default::default() });
         }
         // Writing it elsewhere does not count as a leak.
-        let falso = r#"x","canary":"sk-z"#;
-        r.record(&mut Event { user_agent: falso.into(), presented_key: Some("sk-ab".into()), ..Default::default() });
+        let fake = r#"x","canary":"sk-z"#;
+        r.record(&mut Event { user_agent: fake.into(), presented_key: Some("sk-ab".into()), ..Default::default() });
         record(&r, 50, 60);
         assert_eq!(r.leak("sk-a").unwrap().path, "/f0");
         assert_eq!(r.leak("sk-ab").unwrap().path, "/f1");
@@ -341,9 +341,9 @@ mod tests {
     #[test]
     fn old_data_is_anonymized_without_moving_the_numbers() {
         let r = log(1000);
-        let hace = |days| (Local::now() - TimeDelta::days(days)).to_rfc3339();
+        let ago = |days| (Local::now() - TimeDelta::days(days)).to_rfc3339();
         for (days, path) in [(30, "/old?a=1"), (1, "/new?a=1")] {
-            r.record(&mut Event { time: hace(days), ip: "203.0.113.1".into(), path: path.into(), ..Default::default() });
+            r.record(&mut Event { time: ago(days), ip: "203.0.113.1".into(), path: path.into(), ..Default::default() });
         }
         std::fs::File::options().append(true).open(&r.cfg.file).unwrap().write_all(b"rota\n").unwrap();
         record(&r, 0, 1);

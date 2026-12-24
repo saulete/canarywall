@@ -183,7 +183,7 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(cfg: &Config, provenance: Provenance) -> Self {
-        let values = serde_json::to_value(cfg).expect("la config siempre cabe en JSON");
+        let values = serde_json::to_value(cfg).expect("the config always fits in JSON");
         Self { values, provenance, started: Utc::now() }
     }
 
@@ -392,9 +392,9 @@ mod tests {
         assert_eq!(line(&v, "Valor de esa cabecera").0, "puesto");
         assert_eq!(line(&v, "Aviso por webhook").0, "puesto");
         assert_eq!(line(&v, "Firma de los canarios"), ("puesta".into(), "variable".into(), "variable CANARYWALL_SECRET".into()));
-        let todo = format!("{v}{}{:?}", a.values, a.provenance);
+        let all = format!("{v}{}{:?}", a.values, a.provenance);
         for s in secrets.iter().chain(&["clave-de-ana", "T0K3N"]) {
-            assert!(!todo.contains(s), "sale {s}");
+            assert!(!all.contains(s), "leaks {s}");
         }
         // Not even if they are written in the file.
         let (_, a) = load(&format!("{toml}\n[origin]\nsecret = \"{}\"", secrets[0]), &[]);

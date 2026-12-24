@@ -12,38 +12,38 @@
   const ES = {
     lang: 'es', decimal: ',', time: 'Hora', path: 'Ruta', hits: 'Toques', verificada: 'Verificada', connection: 'Conexión',
     method: 'Método', browser: 'Navegador', key: 'Clave presentada', mordio: 'Cebo que mordió', si: 'sí', no: 'no',
-    directa: 'directa', ver: 'ver →', gotas: 'a gotas', activo: 'activo', inactive: 'inactive',
+    directa: 'directa', ver: 'ver →', gotas: 'a gotas', activo: 'activo', inactive: 'inactivo',
     cuantosActivos: (n, total) => `${n} activos de ${total}.`,
-    started: (h, v) => `En marcha desde ${h} · versión ${v}`, defecto: 'por defecto', deSerie: 'de serie', propia: 'trap propia',
-    nRutas: (n) => `${n} paths o patrones`,
-    actualizado: (h, desde) => `Actualizado ${h} · ${desde ? `data desde ${desde} · ` : ''}recarga para ver eventos nuevos`,
-    usadas: (n) => (n === 1 ? 'Una key falsa fue usada en las últimas 24 h' : `Las claves falsas se usaron ${n} veces en las últimas 24 h`),
-    quien: (n, h, ip) => `${n === 1 ? 'Alguien usó un canary' : 'La última vez, alguien usó un canary'} (${h})${ip && ` desde ${ip}`}. No abre nada real; su único efecto es disparar esta alert.`,
-    calma: 'Nadie ha usado una key falsa en las últimas 24 h',
+    started: (h, v) => `En marcha desde ${h} · versión ${v}`, defecto: 'por defecto', deSerie: 'de serie', propia: 'trampa propia',
+    nRutas: (n) => `${n} rutas o patrones`,
+    actualizado: (h, desde) => `Actualizado ${h} · ${desde ? `datos desde ${desde} · ` : ''}recarga para ver eventos nuevos`,
+    usadas: (n) => (n === 1 ? 'Una clave falsa fue usada en las últimas 24 h' : `Las claves falsas se usaron ${n} veces en las últimas 24 h`),
+    quien: (n, h, ip) => `${n === 1 ? 'Alguien usó un canario' : 'La última vez, alguien usó un canario'} (${h})${ip && ` desde ${ip}`}. No abre nada real; su único efecto es disparar esta alerta.`,
+    calma: 'Nadie ha usado una clave falsa en las últimas 24 h',
     calma2: 'Los bots pueden tocar trampas y llevarse claves; el aviso salta cuando alguien intenta usar una.',
-    none: 'Todavía ninguna.', nadieUso: 'Nadie ha usado una key falsa.', nadieCayo: 'Todavía no ha caído nadie.',
+    none: 'Todavía ninguna.', nadieUso: 'Nadie ha usado una clave falsa.', nadieCayo: 'Todavía no ha caído nadie.',
     mostrando: (n, total) => `Mostrando ${n} de ${total}`, hay: (n) => ` (los más recientes de ${n})`,
-    mas: 'Ver más', noHayMas: 'No hay más', usoClave: 'usó una key falsa', sinIp: 'IP borrada', sinEstado: '—',
+    mas: 'Ver más', noHayMas: 'No hay más', usoClave: 'usó una clave falsa', sinIp: 'IP borrada', sinEstado: '—',
     visita: (h, ip, con, ua) => `Toque de las ${h} · ${ip} (${con})${ua && ` · ${ua}`}`,
-    head: '(sin body: el bot pidió solo las cabeceras, con HEAD)', 304: '(sin body: el bot ya tenía el file y el muro le dijo que no había cambiado)',
-    empty: '(sin body: la respuesta va vacía)', sinCuerpo: 'sin body',
+    head: '(sin cuerpo: el bot pidió solo las cabeceras, con HEAD)', 304: '(sin cuerpo: el bot ya tenía el fichero y el muro le dijo que no había cambiado)',
+    empty: '(sin cuerpo: la respuesta va vacía)', sinCuerpo: 'sin cuerpo',
     goteoVisto: ' No queda registrado si el bot esperó hasta el final.', otraVersion: ' El muro ha cambiado desde entonces: lo que recibió pudo ser algo distinto.',
-    yaNo: 'Este hit ya no está en el log. Recarga la página.', quieto: 'movimiento reducido: se muestra entera',
-    nToques: (n) => `${n} ${n === 1 ? 'hit' : 'hits'}`,
-    pico: (n, h) => `Cada barra es una time. Pico de ${n} a las ${h} h.`,
-    sinToques: 'Cada barra es una time. Sin hits en las últimas 24 horas.',
+    yaNo: 'Este toque ya no está en el registro. Recarga la página.', quieto: 'movimiento reducido: se muestra entera',
+    nToques: (n) => `${n} ${n === 1 ? 'toque' : 'toques'}`,
+    pico: (n, h) => `Cada barra es una hora. Pico de ${n} a las ${h} h.`,
+    sinToques: 'Cada barra es una hora. Sin toques en las últimas 24 horas.',
     cargando: 'Cargando respuesta…', fallo: 'No se ha podido pedir la respuesta. ¿Sigue abierto el túnel?',
-    falloDatos: 'No se han podido cargar los data. ¿Sigue abierto el túnel? Recarga la página.',
-    sinTipo: 'sin kind', off: ' Este decoy está inactive: el bot no recibe esto, sino lo que diga la web, y no cuenta como hit.',
-    allowed: ' Este decoy está inactive: la path está permitida, pasa siempre a la web y no cuenta como hit.',
+    falloDatos: 'No se han podido cargar los datos. ¿Sigue abierto el túnel? Recarga la página.',
+    sinTipo: 'sin tipo', off: ' Este cebo está inactivo: el bot no recibe esto, sino lo que diga la web, y no cuenta como toque.',
+    allowed: ' Este cebo está inactivo: la ruta está permitida, pasa siempre a la web y no cuenta como toque.',
     goteo: (b, s, total) => ` Se entrega a gotas (tarpit): ${b} bytes cada ${s} s, para que el escáner pierda el tiempo. Este tarda unos ${total} s.`,
-    capture: (n, where) => (n ? 'La capture está apagada; estos son de antes.' : 'La capture está off: no se guarda nada de lo que escriben.') + ` Se enciende en ${where}.`,
-    capturando: 'La capture está encendida.', sinPrompts: 'Todavía nadie ha escrito nada.', sinModelo: 'sin model', loQueEnvio: 'Ver lo que escribió',
-    claves: { canary: 'canary', foreign: 'ajena', none: 'ninguna' }, conClave: { canary: 'con un canary nuestro', foreign: 'con una key ajena', none: 'sin key' },
-    nMensajes: (n) => `${n} ${n === 1 ? 'mensaje' : 'messages'}`, omitidos: (n) => `[… ${n} ${n === 1 ? 'mensaje' : 'messages'} sin guardar …]`,
-    roles: { system: 'sistema', user: 'usuario', assistant: 'asistente', tool: 'herramienta', '': 'body sin interpretar' },
+    capture: (n, where) => (n ? 'La captura está apagada; estos son de antes.' : 'La captura está apagada: no se guarda nada de lo que escriben.') + ` Se enciende en ${where}.`,
+    capturando: 'La captura está encendida.', sinPrompts: 'Todavía nadie ha escrito nada.', sinModelo: 'sin modelo', loQueEnvio: 'Ver lo que escribió',
+    claves: { canary: 'canario', foreign: 'ajena', none: 'ninguna' }, conClave: { canary: 'con un canario nuestro', foreign: 'con una clave ajena', none: 'sin clave' },
+    nMensajes: (n) => `${n} ${n === 1 ? 'mensaje' : 'mensajes'}`, omitidos: (n) => `[… ${n} ${n === 1 ? 'mensaje' : 'mensajes'} sin guardar …]`,
+    roles: { system: 'sistema', user: 'usuario', assistant: 'asistente', tool: 'herramienta', '': 'cuerpo sin interpretar' },
     herramientas: (h) => `Herramientas que ofrecía: ${h.join(', ')}.`, topeTokens: (n) => `máx. ${n} tokens`,
-    cortado: ' El bot mandaba más, o dejó de mandar a medias.', recortado: ' Era demasiado largo: where pone […] falta un trozo.', comprimido: 'Venía comprimido, y el muro no lo descomprime.',
+    cortado: ' El bot mandaba más, o dejó de mandar a medias.', recortado: ' Era demasiado largo: donde pone […] falta un trozo.', comprimido: 'Venía comprimido, y el muro no lo descomprime.',
     sinTexto: '(vacío)', yaNoPrompt: 'Este prompt ya no está guardado.', noSePudo: 'No se ha podido pedir. ¿Sigue abierto el túnel?',
     renderizado: 'Ver renderizado', codigo: 'Ver código', reproducir: '▶ Reproducir a gotas', entera: 'Ver entera', completo: 'completo',
   };
@@ -386,7 +386,7 @@
       ...d.allowed.map((p) => ajuste(p.path, p.kind, p.builtin && T.deSerie, p.where, 'mono')));
     $('c-sections').replaceChildren(...d.sections.map((s) => {
       const c = crea('div', 'card'), l = crea('dl', 'ajustes');
-      l.append(...s.ajustes.map((a) => ajuste(a.name, a.value, a.source === 'defecto' && T.defecto, a.where)));
+      l.append(...s.settings.map((a) => ajuste(a.name, a.value, a.source === 'default' && T.defecto, a.where)));
       c.append(crea('h2', '', s.name), l);
       return c;
     }));
@@ -438,21 +438,21 @@
   const para = () => { clearInterval(reloj); reloj = null; };
   const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  /** El zip del muro va sin comprimir: basta con recorrer sus cabeceras. */
+  /** The wall's zip is stored uncompressed: walking its headers is enough. */
   function abreZip(b) {
     const v = new DataView(b.buffer, b.byteOffset), d = new TextDecoder();
     let i = 0, text = '';
     while (i + 30 <= b.length && v.getUint32(i, true) === 0x04034b50) {
-      const largo = v.getUint32(i + 18, true), name = v.getUint16(i + 26, true);
+      const len = v.getUint32(i + 18, true), name = v.getUint16(i + 26, true);
       const data = i + 30 + name + v.getUint16(i + 28, true);
-      text += `── ${d.decode(b.subarray(i + 30, i + 30 + name))} (${largo} bytes) ──\n`
-        + d.decode(b.subarray(data, data + largo)) + '\n';
-      i = data + largo;
+      text += `── ${d.decode(b.subarray(i + 30, i + 30 + name))} (${len} bytes) ──\n`
+        + d.decode(b.subarray(data, data + len)) + '\n';
+      i = data + len;
     }
     return text;
   }
 
-  /** La ventana abierta y vacía. */
+  /** The open, empty window. */
   function monta(titulo, boton) {
     para();
     origin = boton;

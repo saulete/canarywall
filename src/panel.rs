@@ -42,7 +42,7 @@ struct Sample {
 
 impl Sample {
     fn id(&self) -> String {
-        format!("{} {}{}", self.method, self.path, if self.with_canary { " con canario" } else { "" })
+        format!("{} {}{}", self.method, self.path, if self.with_canary { " with canary" } else { "" })
     }
 }
 
@@ -428,9 +428,9 @@ const BROWSABLE: usize = 10_000;
 
 /// A page of hits, newest to oldest. `before`: the `next` of the previous page; since it is
 /// a line number, incoming hits do not move the pages.
-fn hits(ev: &[Event], antes: Option<u64>) -> Value {
+fn hits(ev: &[Event], before: Option<u64>) -> Value {
     let ev = &ev[ev.len().saturating_sub(BROWSABLE)..];
-    let end = antes.map_or(ev.len(), |n| ev.partition_point(|e| e.position < n));
+    let end = before.map_or(ev.len(), |n| ev.partition_point(|e| e.position < n));
     let start = end.saturating_sub(PAGE);
     json!({
         "rows": ev[start..end].iter().rev().map(row).collect::<Vec<_>>(),
@@ -445,21 +445,21 @@ fn hit(n: u64, time: &str, ev: &[Event], t: &Traps, l: usize) -> Option<Value> {
     let e = ev.iter().find(|e| e.position == n && e.time == time)?;
     let (r, drip) = t.replay(e)?;
     let status = if e.status == 0 { r.status.as_u16() } else { e.status };
-    let sin_cuerpo = match () {
+    let no_body = match () {
         _ if status == 304 => Some("304"),
         _ if e.method == "HEAD" => Some("head"),
         _ if r.body.is_empty() => Some("empty"),
         _ => None,
     };
-    let body = if sin_cuerpo.is_some() { &[][..] } else { &r.body };
+    let body = if no_body.is_some() { &[][..] } else { &r.body };
     let [what, explains, note] = texts(e, t);
     let mut v = row(e);
     v.as_object_mut()?.extend([
         ("status".into(), json!(status)),
         ("kind".into(), json!(if status == 304 { "" } else { r.kind })),
         ("body".into(), json!(BASE64_STANDARD.encode(body))),
-        ("no_body".into(), json!(sin_cuerpo)),
-        ("drip".into(), json!(drip.filter(|_| sin_cuerpo.is_none()))),
+        ("no_body".into(), json!(no_body)),
+        ("drip".into(), json!(drip.filter(|_| no_body.is_none()))),
         // With the log on disk, a hit may be from an earlier version of the wall.
         ("other_version".into(), json!(status != 304 && status != r.status.as_u16())),
         ("what".into(), json!(what[l])),
@@ -471,7 +471,7 @@ fn hit(n: u64, time: &str, ev: &[Event], t: &Traps, l: usize) -> Option<Value> {
 
 /// The explanation of the closest matching example.
 fn texts(e: &Event, t: &Traps) -> [Bilingual; 3] {
-    const OTRA: Bilingual = ["Gateway · ruta que no existe", "Gateway · unknown route"];
+    const OTHER: Bilingual = ["Gateway · ruta que no existe", "Gateway · unknown route"];
     if e.presented_key.is_some() && !e.canary_used {
         return [
             ["Gateway · con una clave ajena", "Gateway · with someone else's key"],
@@ -481,26 +481,26 @@ fn texts(e: &Event, t: &Traps) -> [Bilingual; 3] {
              "The key is someone else's: we only store its ends, so the real message showed a few more characters. No alert fires."],
         ];
     }
-    let pedida = e.path.split('?').next().unwrap_or_default();
-    let v1 = pedida.find("/v1/").map_or(pedida, |i| &pedida[i..]);
+    let requested = e.path.split('?').next().unwrap_or_default();
+    let v1 = requested.find("/v1/").map_or(requested, |i| &requested[i..]);
     let const_eq = |m: &&Sample| m.with_canary == e.canary_used;
-    let by_route = |r: &str, con_metodo: bool| {
-        SAMPLES.iter().filter(const_eq).find(|m| m.path == r && (!con_metodo || m.method == e.method))
+    let by_route = |r: &str, with_method: bool| {
+        SAMPLES.iter().filter(const_eq).find(|m| m.path == r && (!with_method || m.method == e.method))
     };
-    let m = by_route(pedida, true)
-        .or_else(|| by_route(pedida, false))
+    let m = by_route(requested, true)
+        .or_else(|| by_route(requested, false))
         .or_else(|| by_route(v1, true))
         .or_else(|| by_route(v1, false));
-    if m.is_none() && (pedida.contains("/v1/") || e.trap.ends_with("llm/*")) {
+    if m.is_none() && (requested.contains("/v1/") || e.trap.ends_with("llm/*")) {
         return [
-            OTRA,
+            OTHER,
             ["El gateway falso no tiene esa ruta y contesta un 404 sin cuerpo, como la API de OpenAI.",
              "The fake gateway has no such route and answers a 404 with no body, like OpenAI's API."],
             ["El bot estaba probando direcciones.", "The bot was trying addresses."],
         ];
     }
     let m = m.or_else(|| {
-        let i = t.find(pedida);
+        let i = t.find(requested);
         SAMPLES.iter().find(|m| m.path == e.trap || (i.is_some() && t.find(m.path) == i))
     });
     m.map_or([[""; 2]; 3], |m| [m.what, m.explains, m.note])
@@ -563,9 +563,9 @@ mod tests {
         format!("{:x}", rand::random::<u128>())
     }
 
-    fn event(hace: TimeDelta, ip: &str, verified: bool, trap: &str, path: &str) -> Event {
+    fn event(ago: TimeDelta, ip: &str, verified: bool, trap: &str, path: &str) -> Event {
         Event {
-            time: (Utc::now() - hace).to_rfc3339(),
+            time: (Utc::now() - ago).to_rfc3339(),
             ip: ip.into(),
             ip_verified: verified,
             host: "web.example".into(),
@@ -658,8 +658,8 @@ mod tests {
         assert!(Secret::test_key(KEY).is_canary(key));
 
         assert_eq!(ver("GET /v1/models")["status"], 401);
-        assert_eq!(ver("GET /v1/models con canario")["status"], 200);
-        let chat = ver("POST /v1/chat/completions con canario");
+        assert_eq!(ver("GET /v1/models with canary")["status"], 200);
+        let chat = ver("POST /v1/chat/completions with canary");
         assert_eq!(chat["status"], 429);
         assert!(body(&chat).contains("insufficient_quota"));
 
@@ -743,20 +743,20 @@ mod tests {
     #[test]
     fn the_pages_do_not_move_even_as_hits_come_in() {
         let ev = numbered(120);
-        let una = hits(&ev, None);
-        assert_eq!((paths_of(&una).len(), &una["total"]), (50, &json!(120)));
-        assert_eq!(paths_of(&una)[0], "/219");
-        assert_eq!(paths_of(&una)[49], "/170");
+        let one = hits(&ev, None);
+        assert_eq!((paths_of(&one).len(), &one["total"]), (50, &json!(120)));
+        assert_eq!(paths_of(&one)[0], "/219");
+        assert_eq!(paths_of(&one)[49], "/170");
         // 30 more come in and the second page still picks up where the first ended.
-        let dos = hits(&numbered(150), una["next"].as_u64());
-        assert_eq!((paths_of(&dos)[0].as_str(), paths_of(&dos)[49].as_str()), ("/169", "/120"));
-        let tres = hits(&ev, dos["next"].as_u64());
-        assert_eq!((paths_of(&tres).len(), &tres["next"]), (20, &Value::Null));
+        let two = hits(&numbered(150), one["next"].as_u64());
+        assert_eq!((paths_of(&two)[0].as_str(), paths_of(&two)[49].as_str()), ("/169", "/120"));
+        let three = hits(&ev, two["next"].as_u64());
+        assert_eq!((paths_of(&three).len(), &three["next"]), (20, &Value::Null));
         assert_eq!(hits(&[], None)["total"], 0);
     }
 
     #[test]
-    fn se_navega_como_mucho_por_los_ultimos_10_000() {
+    fn you_browse_at_most_the_last_10_000() {
         let ev = numbered(10_120);
         let v = hits(&ev, None);
         assert_eq!(v["total"], 10_000);

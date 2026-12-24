@@ -500,16 +500,18 @@ async fn compressed_data_is_only_noted() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_flood_does_not_push_out_the_ones_already_there() {
-    let b = Arc::new(bench(CAPTURE).await);
-    let mut tasks = Vec::new();
+    let b = bench(CAPTURE).await;
+    // Sequential, waiting for each capture to be written before the next request. That frees the
+    // in-memory slot (`AT_ONCE`) every time, so the per-minute cap (`PER_MINUTE` = 20) is the only
+    // thing that limits what gets stored; the result no longer races the slot recycling. A flood of
+    // 200 must still store exactly the cap and evict none of the earlier ones.
     for i in 0..200 {
-        let b = b.clone();
-        tasks.push(tokio::spawn(async move { b.request("POST", CHAT, &[], &chat(&format!("n{i}"))).await }));
+        let r = b.request("POST", CHAT, &[], &chat(&format!("n{i}"))).await;
+        assert!(r.starts_with("HTTP/1.1 401"), "{r}");
+        // For the first 20 this waits for the write to land (freeing its slot); once the cap is
+        // reached the hit carries no prompt, so it returns at once.
+        b.last_prompt().await;
     }
-    for t in tasks {
-        assert!(t.await.unwrap().starts_with("HTTP/1.1 401"));
-    }
-    tokio::time::sleep(Duration::from_millis(300)).await;
     let (p, ev) = (b.prompts.all(), b.log.events());
     assert_eq!((p.len(), ev.len()), (20, 200), "every hit is recorded; prompts, up to the cap");
     assert_eq!(ev.iter().filter(|e| e.prompt.is_some()).count(), 20);

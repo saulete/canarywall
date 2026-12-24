@@ -261,12 +261,12 @@ mod tests {
     fn dubious_only_if_it_looks_like_a_proxy() {
         let public_ip: IpAddr = "203.0.113.7".parse().unwrap();
         let internal_ip: IpAddr = "172.17.0.1".parse().unwrap();
-        let xff = headers(&[("x-forwarded-for", "basura")]);
-        let nada = HeaderMap::new();
+        let xff = headers(&[("x-forwarded-for", "garbage")]);
+        let empty = HeaderMap::new();
         let defaults = Config::default();
-        assert!(!defaults.resolve(&nada, public_ip).dubious);
+        assert!(!defaults.resolve(&empty, public_ip).dubious);
         assert!(defaults.resolve(&xff, public_ip).dubious);
-        assert!(defaults.resolve(&nada, internal_ip).dubious);
+        assert!(defaults.resolve(&empty, internal_ip).dubious);
         // Whoever declares there is no proxy in front lets no one slip away.
         assert!(!config(&[Source::Connection], 1, None).resolve(&xff, internal_ip).dubious);
     }
