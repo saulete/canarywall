@@ -47,9 +47,9 @@ Copy `canarywall.example.toml` to `canarywall.toml`: it lists every option with 
 
 | Family | Paths | On by default |
 |---|---|---|
-| `secrets` (secrets) | `.env` and variants, `.git/HEAD`, `.git/config`, `config.json`, `web.config`, `docker-compose.yml` | yes |
+| `secrets` | `.env` and variants, `.git/HEAD`, `.git/config`, `config.json`, `web.config`, `docker-compose.yml` | yes |
 | `copies` (backups) | `backup.zip`, `db.sql`, `dump.sql`, `*.bak` | yes |
-| `cloud` (cloud) | `.aws/credentials`, `.ssh/id_rsa`, `.npmrc`, `.kube/config`, `credentials.json` | yes |
+| `cloud` | `.aws/credentials`, `.ssh/id_rsa`, `.npmrc`, `.kube/config`, `credentials.json` | yes |
 | `ai` (AI) | `/v1/models`, `/v1/chat/completions`, `/llm`, `/litellm`, `/.well-known/ai-plugin.json` | yes |
 | `ai_native` | native Ollama (`/api/tags`, `/api/chat`, `/api/generate`…) and Anthropic (`/v1/messages`) | **no** |
 | `login` | `/wp-login.php`, `/wp-admin`, `/admin` | **no** |
@@ -67,7 +67,7 @@ On first start it generates a secret in `canarywall.secret`. It uses that secret
 - **Don't commit `canarywall.secret`:** anyone who has it can tell your canaries apart.
 - **Without a persistent disk**, set `CANARYWALL_SECRET` (32 characters or more). Otherwise each deploy generates a new one, and canaries already handed out are no longer recognised.
 - **Only the `sk-…` canaries alert, and only when used against your site.** The fake AWS, SSH, npm, Kubernetes, Git and Google keys don't: you only get a record that someone asked for the file.
-- The webhook (`CANARYWALL_ALERT_WEBHOOK`) receives JSON with `text`, `usage` (the use) and `leak` (the leak). You get one alert per canary per hour, and at most 30 a minute overall; past that, one alert says so and the rest stay in the log.
+- The webhook (`CANARYWALL_ALERT_WEBHOOK`) receives JSON with `text`, `usage` (who used the canary) and `leak` (who it was issued to). You get one alert per canary per hour, and at most 30 a minute overall; past that, one alert says so and the rest stay in the log.
 - **Credulous mode** (`credulous = true`, off by default): instead of "quota exceeded", a canary-bearer gets a fake but plausible AI reply (chat, completions, responses and `/v1/messages`), to keep them busy and leave more of a trail. The alert fires all the same.
 
 ## Prompts

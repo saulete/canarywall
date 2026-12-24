@@ -1324,7 +1324,7 @@ mod tests {
             }
             let r = probe(p).reply();
             let all = format!("{:?}{}", r.headers, String::from_utf8_lossy(&r.body)).to_lowercase();
-            for s in ["canario", "canary", "muro", "trap", "decoy", "honeypot", "fake"] {
+            for s in ["canario", "canary", "muro", "wall", "trap", "decoy", "honeypot", "fake"] {
                 assert!(!all.contains(s), "{p} says {s}");
             }
         }

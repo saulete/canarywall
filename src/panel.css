@@ -120,7 +120,7 @@ iframe.render{ width:calc(100% - 36px); height:320px; margin:12px 18px; border:1
 .st{ min-width:42px; text-align:center; }
 .more button[aria-disabled="true"]{ color:var(--text2); border-style:dashed; cursor:default; background:none; }
 .tabla{ overflow-x:auto; }
-.tabla .hora, .tabla .ip{ white-space:nowrap; }
+.tabla .time, .tabla .ip{ white-space:nowrap; }
 .tabla .ip{ width:auto; }
 .cols .tabla .ip{ white-space:normal; min-width:130px; }
 .vacio{ padding:15px 16px; font-size:13.5px; color:var(--text2); }
