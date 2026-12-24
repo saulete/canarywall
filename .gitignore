@@ -4,8 +4,8 @@ node_modules/
 !.env.example
 
 /target
-eventos.jsonl
-prompts.jsonl
+eventos.jsonl*
+prompts.jsonl*
 .battuta-tmp/
 canarywall.secreto
 /canarywall.toml
