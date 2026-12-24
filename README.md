@@ -68,6 +68,23 @@ En el primer arranque se genera un secreto en `canarywall.secreto`. Con él se f
 - **Solo avisan los canarios `sk-…` y solo si se usan contra tu web.** Las claves falsas de AWS, SSH, npm, Kubernetes, Git y Google no avisan: solo queda registrado que alguien pidió el fichero.
 - El webhook (`CANARYWALL_ALERTA_WEBHOOK`) recibe un JSON con `text`, `uso` y `fuga`. Sale un aviso por canario y hora, y 30 por minuto entre todos; si se pasa, llega uno que lo dice y el resto queda en el registro.
 
+## Prompts
+
+Muchos bots que llegan a `/v1/chat/completions` prueban con un prompt. Si lo enciendes, el muro lo guarda y lo enseña en la pestaña Prompts del panel, con el toque del que salió:
+
+```toml
+[captura]
+prompts = true   # o CANARYWALL_CAPTURA_PROMPTS=true
+```
+
+- **Qué guarda:** los mensajes con su rol, el modelo y los nombres de las herramientas. Entiende los formatos de OpenAI y Anthropic; de lo demás queda el principio, como texto. No guarda imágenes ni descomprime nada, y tapa las claves ajenas que reconoce.
+- **Cuánto:** lee 128 KB de cada petición y guarda 16 KB, 20 prompts por minuto y los últimos 500. Al bot se le contesta siempre lo mismo.
+- **Dónde:** en `prompts.jsonl`, aparte del registro. No sale por stdout ni por el webhook, y se borra entero en el mismo plazo que la IP. Con `dias_datos_personales = 0` no se guarda nada.
+- **Si tu web tiene ahí una API de verdad**, lo que le mandan no se guarda: solo cuenta lo que acaba en un cebo.
+- **Son textos de atacantes.** No los pegues en un asistente de IA: pueden llevar instrucciones para él.
+
+Viene apagado porque guardar lo que escribe un tercero es decisión tuya. Compruébalo antes con la política de privacidad de tu web.
+
 ## Detrás de Cloudflare
 
 `CF-Connecting-IP` trae la IP del visitante, pero puede escribirla cualquiera que llegue a tu servidor sin pasar por Cloudflare. Por eso canarywall solo la cree si la petición trae una cabecera secreta que añade tu zona de Cloudflare:
@@ -95,9 +112,10 @@ Añade un `Disallow` por cada cebo que dé 404 en tu web; nunca una ruta que exi
 
 ## Panel
 
-De solo lectura y en cuatro pestañas:
+De solo lectura y en cinco pestañas:
 
 - **Vigilancia:** toques por hora, trampas, IP y canarios usados. Los últimos toques se ven de 50 en 50, hasta los 10.000 más recientes, y cada uno abre lo que recibió ese bot, con su clave.
+- **Prompts:** lo que escriben en el falso gateway, si enciendes la [captura](#prompts).
 - **Cebos:** todo el catálogo, cada uno activo o inactivo, con la respuesta que daría. La genera el propio muro al abrirla y no cuenta como toque.
 - **Configuración:** la que está en marcha, con las rutas permitidas y dónde se cambia cada cosa. De los secretos solo dice si están puestos. Los cambios se aplican al desplegar.
 - **Guía:** qué es cada cosa, en breve.

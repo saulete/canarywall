@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use crate::{
     ajustes::{Ajustes, FAMILIAS},
     catalogo::Respuesta,
+    prompts::{resumen, Prompt},
     registro::{Evento, Registro},
     trampas::Trampas,
     Muro,
@@ -135,7 +136,8 @@ const MUESTRAS: &[Muestra] = &[
         metodo: "POST",
         ..m(IA, "/v1/chat/completions", ["Chat · sin clave", "Chat · no key"],
         ["Respuesta JSON de error cuando falta la clave, como la de OpenAI.", "A JSON error when the key is missing, like OpenAI's."],
-        ["El muro no guarda lo que el bot escribe en el chat.", "The wall doesn't store what the bot writes in the chat."])
+        ["Con la captura de prompts encendida, lo que escribe el bot se ve en la pestaña Prompts. Apagada, no se guarda.",
+         "With prompt capture on, what the bot writes shows in the Prompts tab. When off, it is not stored."])
     },
     m(IA, "/v1/models", ["Lista de modelos · sin clave", "Model list · no key"],
         ["Respuesta JSON de error cuando falta la clave. Invita al bot a reintentar con una.", "A JSON error when the key is missing. It invites the bot to retry with one."],
@@ -191,6 +193,8 @@ pub fn rutas(muro: Arc<Muro>, registro: Arc<Registro>) -> Router {
         .route("/panel/config", get(ver_config))
         .route("/panel/toques", get(ver_toques))
         .route("/panel/toque", get(ver_toque))
+        .route("/panel/prompts", get(ver_prompts))
+        .route("/panel/prompt", get(ver_prompt))
         .layer(middleware::from_fn(solo_local))
         .with_state((muro, registro))
 }
@@ -233,6 +237,34 @@ async fn ver_toques(State(s): Estado, Query(q): Consulta) -> Response {
 
 async fn ver_toque(State(s): Estado, Query(q): Consulta) -> Response {
     con_eventos(s, move |m, ev| toque(q.get("n")?.parse().ok()?, q.get("hora")?, ev, &m.trampas, idioma(&q))).await
+}
+
+async fn con_prompts(muro: Arc<Muro>, f: impl FnOnce(&Muro, &[Prompt]) -> Option<Value> + Send + 'static) -> Response {
+    match tokio::task::spawn_blocking(move || f(&muro, &muro.prompts.todos())).await {
+        Ok(Some(v)) => Json(v).into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// Todos de una vez: son pocos y aquí solo va el principio de cada uno.
+async fn ver_prompts(State((muro, _)): Estado) -> Response {
+    con_prompts(muro, |m, p| {
+        Some(json!({
+            "activa": m.prompts.activa(),
+            "donde": m.ajustes.donde("captura.prompts"),
+            "filas": p.iter().rev().map(resumen).collect::<Vec<_>>(),
+        }))
+    })
+    .await
+}
+
+async fn ver_prompt(State((muro, _)): Estado, Query(q): Consulta) -> Response {
+    con_prompts(muro, move |_, p| {
+        let id = q.get("id").filter(|i| !i.is_empty())?;
+        serde_json::to_value(p.iter().find(|p| p.id == *id)?).ok()
+    })
+    .await
 }
 
 async fn ver_cebo(State(s): Estado, Query(q): Consulta) -> Response {
@@ -352,7 +384,7 @@ fn fila(e: &Evento) -> Value {
     json!({
         "hora": e.hora, "ip": e.ip, "verificada": e.ip_verificada, "metodo": e.metodo, "ruta": e.ruta,
         "navegador": e.user_agent, "clave": e.clave_presentada, "usado": e.canario_usado, "estado": e.estado,
-        "n": e.posicion,
+        "n": e.posicion, "prompt": e.prompt,
     })
 }
 
@@ -708,7 +740,7 @@ mod tests {
         let url = reqwest::Url::parse(&format!("http://web{ruta}")).unwrap();
         let ip = "203.0.113.5".parse().unwrap();
         let origen = Origen { ip, fuente: Fuente::Conexion, conexion: ip, verificada: true, dudosa: false, fiable: true };
-        let r = t.responde(t.busca(url.path()).unwrap(), &t.visita(&url, &req), &origen);
+        let r = t.responde(t.busca(url.path()).unwrap(), &t.visita(&url, &req), &origen, None);
         let estado = r.status().as_u16();
         let tipo = r.headers().get("content-type").map_or("", |v| v.to_str().unwrap()).to_string();
         let cuerpo = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();

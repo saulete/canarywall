@@ -54,6 +54,8 @@ pub struct Evento {
     pub canario_usado: bool,
     /// Código HTTP de la respuesta; 0 en un log de antes de guardarlo.
     pub estado: u16,
+    /// Lo que escribió en la pasarela, si se guardó: el `id` en el fichero de prompts.
+    pub prompt: Option<String>,
     /// Número de línea, contando las ya borradas: no cambia mientras el muro siga en marcha.
     #[serde(skip)]
     pub posicion: u64,
@@ -64,7 +66,8 @@ impl Evento {
         for c in [&mut self.ip, &mut self.ip_conexion, &mut self.user_agent] {
             c.clear();
         }
-        for c in [&mut self.cf_connecting_ip, &mut self.x_real_ip, &mut self.x_forwarded_for] {
+        // El prompt caduca a la vez, en su fichero.
+        for c in [&mut self.cf_connecting_ip, &mut self.x_real_ip, &mut self.x_forwarded_for, &mut self.prompt] {
             *c = None;
         }
         if let Some(i) = self.ruta.find('?') {

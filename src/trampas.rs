@@ -23,6 +23,7 @@ use crate::{
     memoria::{huella, Huella, Memoria},
     origen::{junta, Origen},
     patrones::{normaliza, Patron},
+    prompts::Copia,
     registro::{Evento, Registro},
 };
 
@@ -253,7 +254,13 @@ impl Trampas {
         true
     }
 
-    pub fn responde(&self, trampa: usize, v: &Visita, origen: &Origen) -> Response {
+    /// Es la pasarela falsa y no consta que la web tenga ahí una API de verdad.
+    pub fn lleva_prompt(&self, trampa: usize, v: &Visita) -> bool {
+        self.lista[trampa].cebo == Cebo::Pasarela
+            && !self.vivas.coge().recuerda(&v.como_viva(), Instant::now())
+    }
+
+    pub fn responde(&self, trampa: usize, v: &Visita, origen: &Origen, copia: Option<Copia>) -> Response {
         let t = &self.lista[trampa];
         let canario = t.cebo.lleva_canario().then(|| {
             let ip = (!origen.dudosa && self.registro.guarda_ips()).then_some(origen.ip);
@@ -285,8 +292,12 @@ impl Trampas {
                 .map(|c| if v.trae_canario { c.clone() } else { enmascara(c) }),
             canario_usado: v.trae_canario,
             estado: r.estado.as_u16(),
+            prompt: None,
             posicion: 0,
         };
+        if let Some(c) = copia {
+            c.guarda(&mut evento);
+        }
         self.registro.apunta(&mut evento);
         if evento.canario_usado {
             self.alerta.clone().canario_usado(evento, self.registro.clone());
@@ -471,7 +482,7 @@ fn clave_presentada(cab: &HeaderMap) -> Option<String> {
 }
 
 /// Puede ser la clave real de un tercero: no se guarda entera.
-fn enmascara(clave: &str) -> String {
+pub fn enmascara(clave: &str) -> String {
     let n = clave.chars().count();
     if n < 16 {
         return "…".into();

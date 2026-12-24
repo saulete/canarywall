@@ -14,6 +14,7 @@ use crate::{
     catalogo,
     panel::{Texto, EN},
     patrones::Patron,
+    prompts,
     trampas::VIVA,
     Config, PERMITIDAS,
 };
@@ -109,6 +110,7 @@ const fn a(ruta: &'static str, nombre: Texto, unidad: Texto, vacio: Texto) -> Aj
 
 const NADA: Texto = ["", ""];
 const SEGUNDOS: Texto = ["segundos", "seconds"];
+const BYTES: Texto = ["bytes", "bytes"];
 const HORAS: Texto = ["horas", "hours"];
 
 /// Las familias de cebos, en el orden del panel.
@@ -121,10 +123,11 @@ pub const FAMILIAS: [(&str, Texto); 5] = [
 ];
 
 /// Cada apartado empieza en el ajuste que se dice.
-const SECCIONES: [(&str, Texto); 5] = [
+const SECCIONES: [(&str, Texto); 6] = [
     ("origen.cabecera_secreta", ["Quién es el visitante", "Who the visitor is"]),
     ("registro.dias_datos_personales", ["Registro y datos personales", "Log and personal data"]),
     ("secreto", ["Canarios y alerta", "Canaries and alert"]),
+    ("captura.prompts", ["Captura de prompts", "Prompt capture"]),
     ("limite.por_minuto", ["Límites y tiempos", "Limits and timings"]),
     ("upstream", ["Web y red", "Site and network"]),
 ];
@@ -143,6 +146,14 @@ const AJUSTES: &[Ajuste] = &[
     a("alerta.webhook", ["Aviso por webhook", "Webhook alert"], ["puesto", "set"],
         ["apagado: la alerta sale solo en los logs", "off: the alert only goes to the logs"]),
     a("alerta.cada_minutos", ["Espera entre avisos de un mismo canario", "Wait between alerts for the same canary"], ["minutos", "minutes"], ["ninguna", "none"]),
+    a("captura.prompts", ["Guardar lo que escriben en el falso gateway", "Store what is written to the fake gateway"], ["encendida", "on"], ["apagada", "off"]),
+    a("captura.max_lectura_bytes", ["Se lee de cada petición, como mucho", "Read from each request, at most"], BYTES, NADA),
+    a("captura.max_guardado_bytes", ["Se guarda de cada una, como mucho", "Stored from each one, at most"], BYTES, NADA),
+    a("captura.max_prompts", ["Prompts que se conservan", "Prompts kept"], NADA, NADA),
+    a("captura.fichero", ["Fichero de los prompts", "Prompts file"], NADA, NADA),
+    a("=prompts_minuto", ["Prompts nuevos por minuto", "New prompts per minute"], NADA, NADA),
+    a("=prompts_a_la_vez", ["Peticiones que se leen a la vez", "Requests read at once"], NADA, NADA),
+    a("=prompts_espera", ["Espera a que llegue el texto", "Wait for the text to arrive"], SEGUNDOS, NADA),
     a("limite.por_minuto", ["Peticiones por minuto y por IP", "Requests per minute and per IP"], NADA, ["sin límite", "no limit"]),
     a("limite.cabecera_bot_verificado", ["Bots exentos de ese límite, por la cabecera", "Bots exempt from that limit, by header"], NADA, ["ninguno", "none"]),
     a("sondeo.cache_segundos", ["Se recuerda que una ruta da 404", "A route's 404 is remembered for"], SEGUNDOS, ["nunca", "never"]),
@@ -189,6 +200,9 @@ impl Ajustes {
             "=vigencia" if self.lee("registro.dias_datos_personales") == 0 => Value::Null,
             "=vigencia" => horas(VIGENCIA),
             "=viva" => horas(VIVA),
+            "=prompts_minuto" => json!(prompts::POR_MINUTO),
+            "=prompts_a_la_vez" => json!(prompts::A_LA_VEZ),
+            "=prompts_espera" => json!(prompts::ESPERA.as_secs()),
             // El fichero que dice la config no se usa si el secreto llega por una variable.
             "secreto" if self.procedencia.puesta_en("secreto").is_some() => return ["puesta", "set"][l].into(),
             r => self.lee(r).clone(),

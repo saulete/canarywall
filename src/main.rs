@@ -12,6 +12,7 @@ mod memoria;
 mod origen;
 mod panel;
 mod patrones;
+mod prompts;
 mod proxy;
 mod registro;
 mod robots;
@@ -58,6 +59,7 @@ struct Config {
     alerta: alerta::Config,
     robots: robots::Config,
     servidor: servidor::Config,
+    captura: prompts::Config,
 }
 
 impl Default for Config {
@@ -79,6 +81,7 @@ impl Default for Config {
             alerta: Default::default(),
             robots: Default::default(),
             servidor: Default::default(),
+            captura: Default::default(),
         }
     }
 }
@@ -115,6 +118,7 @@ struct Muro {
     robots: robots::Robots,
     proxy: proxy::Proxy,
     trampas: trampas::Trampas,
+    prompts: Arc<prompts::Prompts>,
 }
 
 impl Muro {
@@ -158,6 +162,11 @@ fn config(var: impl Fn(&str) -> Option<String>) -> Result<(Config, ajustes::Proc
         cfg.registro.dias_datos_personales =
             d.parse().map_err(|e| format!("CANARYWALL_DIAS_DATOS: {e}"))?;
     }
+    if let Some(c) = var("CANARYWALL_CAPTURA_PROMPTS") {
+        de.variable("captura.prompts", "CANARYWALL_CAPTURA_PROMPTS");
+        cfg.captura.prompts = c.trim().parse().map_err(|_| "CANARYWALL_CAPTURA_PROMPTS: true o false")?;
+    }
+    cfg.captura.valida()?;
     // Muchas plataformas dicen en PORT dónde escuchar; la IP sigue siendo la de la config.
     if let Some(p) = var("PORT") {
         de.variable("escucha", "PORT");
@@ -196,13 +205,16 @@ fn monta(cfg: Config, procedencia: ajustes::Procedencia) -> Result<(Arc<Muro>, A
     let permitida = |r: &str| permitidas.iter().any(|p| p.casa(r));
 
     let cliente = proxy::cliente()?;
+    let secreto = canario::Secreto::carga(&cfg.secreto)?;
+    let dias = cfg.registro.dias_datos_personales;
+    let prompts = Arc::new(prompts::Prompts::new(cfg.captura, dias, secreto.clone()));
     let registro = Arc::new(registro::Registro::new(cfg.registro));
     let trampas = trampas::Trampas::new(
         &cfg.cebos,
         cfg.trampa,
         cfg.sondeo,
         cfg.tarpit,
-        canario::Secreto::carga(&cfg.secreto)?,
+        secreto,
         registro.clone(),
         alerta::Alerta::new(cfg.alerta, cliente.clone()),
     )?
@@ -216,6 +228,7 @@ fn monta(cfg: Config, procedencia: ajustes::Procedencia) -> Result<(Arc<Muro>, A
         limite: limite::Limite::new(cfg.limite),
         proxy: proxy::Proxy::new(&cfg.upstream, cfg.proxy, cliente)?,
         trampas,
+        prompts,
     });
     Ok((muro, registro))
 }
@@ -235,6 +248,7 @@ async fn arranca() -> Result<(), Error> {
     tokio::spawn(async move { m.proxy.sondea_huella().await });
     let r = registro.clone();
     tokio::spawn(async move { r.caduca().await });
+    tokio::spawn(muro.prompts.clone().caduca());
 
     tokio::spawn(axum::serve(l_panel, panel::rutas(muro.clone(), registro)).into_future());
     servidor::sirve(l_publico, publico(muro), &servidor, parada()).await;
@@ -301,6 +315,12 @@ async fn entrada(
         return muro.proxy.reenvia(url, &origen, req).await;
     };
     let visita = muro.trampas.visita(&url, &req);
+    // Antes de reenviarla: después, el cuerpo ya se ha ido a la web. Si la ruta existe, la copia se tira.
+    let (req, copia) = if muro.trampas.lleva_prompt(trampa, &visita) {
+        muro.prompts.lee(req).await
+    } else {
+        (req, None)
+    };
     // El sondeo es la propia petición: si la ruta existe, el visitante recibe su respuesta tal
     // cual. Un canario nuestro no se pregunta: nadie legítimo lo tiene.
     if !visita.trae_canario && !muro.trampas.consta_que_falta(&visita) {
@@ -309,7 +329,7 @@ async fn entrada(
             return resp;
         }
     }
-    let mut resp = muro.trampas.responde(trampa, &visita, &origen);
+    let mut resp = muro.trampas.responde(trampa, &visita, &origen, copia);
     muro.proxy.pon_huella(resp.headers_mut());
     resp
 }

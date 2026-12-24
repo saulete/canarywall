@@ -23,6 +23,7 @@ const FIRMA: usize = 32;
 pub const VIGENCIA: Duration = Duration::from_secs(24 * 3600);
 const MAX_ENTREGAS: usize = 10_000;
 
+#[derive(Clone)]
 pub struct Secreto(Vec<u8>);
 
 impl Secreto {

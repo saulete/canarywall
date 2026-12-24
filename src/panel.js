@@ -37,6 +37,14 @@
     sinTipo: 'sin tipo', apagada: ' Este cebo está inactivo: el bot no recibe esto, sino lo que diga la web, y no cuenta como toque.',
     permitida: ' Este cebo está inactivo: la ruta está permitida, pasa siempre a la web y no cuenta como toque.',
     goteo: (b, s, total) => ` Se entrega a gotas (tarpit): ${b} bytes cada ${s} s, para que el escáner pierda el tiempo. Este tarda unos ${total} s.`,
+    captura: (n, donde) => (n ? 'La captura está apagada; estos son de antes.' : 'La captura está apagada: no se guarda nada de lo que escriben.') + ` Se enciende en ${donde}.`,
+    capturando: 'La captura está encendida.', sinPrompts: 'Todavía nadie ha escrito nada.', sinModelo: 'sin modelo', loQueEnvio: 'Ver lo que escribió',
+    claves: { canario: 'canario', ajena: 'ajena', ninguna: 'ninguna' }, conClave: { canario: 'con un canario nuestro', ajena: 'con una clave ajena', ninguna: 'sin clave' },
+    nMensajes: (n) => `${n} ${n === 1 ? 'mensaje' : 'mensajes'}`, omitidos: (n) => `[… ${n} ${n === 1 ? 'mensaje' : 'mensajes'} sin guardar …]`,
+    roles: { system: 'sistema', user: 'usuario', assistant: 'asistente', tool: 'herramienta', '': 'cuerpo sin interpretar' },
+    herramientas: (h) => `Herramientas que ofrecía: ${h.join(', ')}.`, topeTokens: (n) => `máx. ${n} tokens`,
+    cortado: ' El bot mandaba más, o dejó de mandar a medias.', recortado: ' Era demasiado largo: donde pone […] falta un trozo.', comprimido: 'Venía comprimido, y el muro no lo descomprime.',
+    sinTexto: '(vacío)', yaNoPrompt: 'Este prompt ya no está guardado.', noSePudo: 'No se ha podido pedir. ¿Sigue abierto el túnel?',
     renderizado: 'Ver renderizado', codigo: 'Ver código', reproducir: '▶ Reproducir a gotas', entera: 'Ver entera', completo: 'completo',
   };
   const EN = {
@@ -67,6 +75,14 @@
     sinTipo: 'no type', apagada: ' This decoy is inactive: the bot doesn’t get this but whatever the site says, and it is not a hit.',
     permitida: ' This decoy is inactive: the route is allowed, always goes to the site and is not a hit.',
     goteo: (b, s, total) => ` Served as a drip (tarpit): ${b} bytes every ${s} s, to waste the scanner's time. This one takes about ${total} s.`,
+    captura: (n, donde) => (n ? 'Capture is off; these are from before.' : 'Capture is off: nothing they write is stored.') + ` Turn it on in ${donde}.`,
+    capturando: 'Capture is on.', sinPrompts: 'Nobody has written anything yet.', sinModelo: 'no model', loQueEnvio: 'See what it wrote',
+    claves: { canario: 'canary', ajena: 'foreign', ninguna: 'none' }, conClave: { canario: 'with one of our canaries', ajena: "with someone else's key", ninguna: 'no key' },
+    nMensajes: (n) => `${n} ${n === 1 ? 'message' : 'messages'}`, omitidos: (n) => `[… ${n} ${n === 1 ? 'message' : 'messages'} not stored …]`,
+    roles: { '': 'unparsed body' },
+    herramientas: (h) => `Tools it offered: ${h.join(', ')}.`, topeTokens: (n) => `max ${n} tokens`,
+    cortado: ' The bot was sending more, or stopped halfway.', recortado: ' It was too long: a piece is missing where it says […].', comprimido: 'It came compressed, and the wall does not decompress it.',
+    sinTexto: '(empty)', yaNoPrompt: 'This prompt is no longer stored.', noSePudo: 'Could not fetch it. Is the tunnel still open?',
     renderizado: 'Render', codigo: 'View code', reproducir: '▶ Replay drip', entera: 'View whole', completo: 'complete',
   };
   const T = document.documentElement.lang === 'en' ? EN : ES;
@@ -203,6 +219,69 @@
     return b;
   }
 
+  // --- Prompts. Llegan todos de una vez; se enseñan de 50 en 50.
+  function prompts(d) {
+    const n = d.filas.length, mas = $('mas-prompts');
+    $('captura').textContent = d.activa ? T.capturando : T.captura(n, d.donde);
+    if (!n) return $('prompts').replaceChildren(crea('div', 'vacio', T.sinPrompts));
+    let vistos = 0;
+    const anade = () => {
+      $('prompts').append(...d.filas.slice(vistos, vistos + 50).map(filaPrompt));
+      vistos = Math.min(n, vistos + 50);
+      $('cuantos-prompts').textContent = T.mostrando(num(vistos), num(n));
+      mas.setAttribute('aria-disabled', vistos === n);
+      mas.textContent = vistos === n ? T.noHayMas : T.mas;
+    };
+    $('prompts').replaceChildren();
+    anade();
+    mas.hidden = vistos === n;
+    mas.addEventListener('click', () => { if (vistos < n) anade(); });
+  }
+
+  function filaPrompt(p) {
+    const b = crea('button', 'row prm');
+    b.setAttribute('aria-haspopup', 'dialog');
+    const clave = crea('span', 'clave');
+    clave.append(crea('span', p.clave === 'canario' ? 'st warn' : 'st', T.claves[p.clave]));
+    const piezas = [crea('span', 'time', hora(p.hora, true)), crea('span', 'ip', p.ip), crea('span', 'modelo', p.modelo || '—'),
+      crea('span', 'texto', p.formato === 'comprimido' ? T.comprimido : p.texto || T.sinTexto), crea('span', 'cuenta', p.mensajes), clave];
+    for (const x of piezas) b.append(x, ' ');
+    b.addEventListener('click', () => abrePrompt(p.id, b));
+    return b;
+  }
+
+  function mensaje(m) {
+    const c = crea('div', 'msj');
+    c.append(crea('div', 'rol', Object.hasOwn(T.roles, m.rol) ? T.roles[m.rol] : m.rol), crea('pre', '', m.texto || T.sinTexto));
+    return m.omitidos ? [crea('div', 'omitidos', T.omitidos(m.omitidos)), c] : [c];
+  }
+
+  async function abrePrompt(id, boton) {
+    const mio = ++turno, chat = $('m-chat');
+    monta('Prompt', boton);
+    cuerpo.textContent = T.cargando;
+    let p;
+    try {
+      p = await pide(`/panel/prompt?id=${encodeURIComponent(id)}`);
+    } catch (e) {
+      if (mio === turno) cuerpo.textContent = e.message === '404' ? T.yaNoPrompt : T.noSePudo;
+      return;
+    }
+    if (mio !== turno) return;
+    $('m-title').textContent = `POST ${p.ruta}`;
+    $('m-visita').hidden = false;
+    $('m-visita').textContent = T.visita(hora(p.hora, true), p.ip || T.sinIp, conexion({ verificada: p.ip_verificada }), p.user_agent);
+    $('m-kind').textContent = p.modelo || T.sinModelo;
+    $('m-ctx').textContent = [p.formato === 'mensajes' && T.nMensajes(p.n_mensajes), `${num(p.bytes)} bytes`, T.conClave[p.clave],
+      p.stream && 'stream', p.max_tokens && T.topeTokens(num(p.max_tokens))].filter(Boolean).join(' · ');
+    $('m-explain').textContent = p.herramientas.length ? T.herramientas(p.herramientas) : '';
+    $('m-note').textContent = ((p.cortado ? T.cortado : '') + (p.recortado ? T.recortado : '')).trim();
+    if (p.formato === 'comprimido') { cuerpo.textContent = T.comprimido; return; }
+    cuerpo.hidden = true;
+    chat.hidden = false;
+    chat.replaceChildren(...p.mensajes.flatMap(mensaje));
+  }
+
   function grafico(horas) {
     const svg = $('chart'), tip = $('tip');
     const max = Math.max(1, ...horas.map((h) => h.toques));
@@ -317,7 +396,7 @@
   const pestanas = [...document.querySelectorAll('[role="tab"]')];
   const nombre = (t) => t.id.slice(2);
   // Lo que no es Vigilancia se pide la primera vez que se abre.
-  const pendiente = { cebos: ['/panel/cebos', cebos, 'activos'], config: ['/panel/config', config, 'arranque'] };
+  const pendiente = { prompts: ['/panel/prompts', prompts, 'captura'], cebos: ['/panel/cebos', cebos, 'activos'], config: ['/panel/config', config, 'arranque'] };
   async function elige(t, enfoca) {
     const n = nombre(t), idioma = $('idioma');
     for (const p of pestanas) {
@@ -373,22 +452,28 @@
     return texto;
   }
 
-  /** `toque`: la fila de la que sale, si es la respuesta que recibió un bot concreto. */
-  async function abre(titulo, url, boton, toque) {
-    const mio = ++turno;
+  /** La ventana abierta y vacía. */
+  function monta(titulo, boton) {
     para();
     origen = boton;
     $('m-title').textContent = titulo;
-    $('m-visita').hidden = !toque;
-    if (toque) $('m-visita').textContent = T.visita(hora(toque.hora, true), toque.ip || T.sinIp, conexion(toque), toque.navegador);
-    for (const id of ['m-kind', 'm-ctx', 'm-explain', 'm-note']) $(id).textContent = '';
-    $('m-tools').replaceChildren();
-    marco.hidden = true;
+    for (const id of ['m-visita', 'm-kind', 'm-ctx', 'm-explain', 'm-note', 'm-tools', 'm-chat']) $(id).replaceChildren();
+    for (const e of [$('m-visita'), $('m-chat'), marco]) e.hidden = true;
     cuerpo.hidden = false;
-    cuerpo.textContent = T.cargando;
     modal.hidden = false;
     $('todo').inert = true;
     modal.querySelector('.x').focus();
+  }
+
+  /** `toque`: la fila de la que sale, si es la respuesta que recibió un bot concreto. */
+  async function abre(titulo, url, boton, toque) {
+    const mio = ++turno;
+    monta(titulo, boton);
+    cuerpo.textContent = T.cargando;
+    if (toque) {
+      $('m-visita').hidden = false;
+      $('m-visita').textContent = T.visita(hora(toque.hora, true), toque.ip || T.sinIp, conexion(toque), toque.navegador);
+    }
     let d;
     try {
       [d] = await Promise.all([pide(url), espera(quieto.matches ? 150 : 700)]);
@@ -423,6 +508,11 @@
         if (ver) { marco.srcdoc = texto; marco.hidden = false; cuerpo.hidden = true; }
         b.textContent = ver ? T.codigo : T.renderizado;
       });
+      $('m-tools').append(b);
+    }
+    if (toque && toque.prompt) {
+      const b = crea('button', 'tool', T.loQueEnvio);
+      b.addEventListener('click', () => abrePrompt(toque.prompt, boton));
       $('m-tools').append(b);
     }
     if (d.goteo) {

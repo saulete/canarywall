@@ -70,6 +70,23 @@ On first start it generates a secret in `canarywall.secreto`. It uses that secre
 - **Only the `sk-…` canaries alert, and only when used against your site.** The fake AWS, SSH, npm, Kubernetes, Git and Google keys don't: you only get a record that someone asked for the file.
 - The webhook (`CANARYWALL_ALERTA_WEBHOOK`) receives JSON with `text`, `uso` (the use) and `fuga` (the leak). You get one alert per canary per hour, and at most 30 a minute overall; past that, one alert says so and the rest stay in the log.
 
+## Prompts
+
+Many bots that reach `/v1/chat/completions` try a prompt. If you turn this on, canarywall stores it and shows it in the panel's Prompts tab, along with the hit it came from:
+
+```toml
+[captura]
+prompts = true   # or CANARYWALL_CAPTURA_PROMPTS=true
+```
+
+- **What it stores:** the messages with their role, the model and the tool names. It understands the OpenAI and Anthropic formats; of anything else it keeps the beginning, as text. It does not store images or decompress anything, and it masks the third-party keys it recognises.
+- **How much:** it reads 128 KB of each request and stores 16 KB, 20 prompts a minute and the last 500. The bot always gets the same answer.
+- **Where:** in `prompts.jsonl`, separate from the log. It does not go to stdout or the webhook, and it is deleted whole after the same period as the IP. With `dias_datos_personales = 0` nothing is stored.
+- **If your site has a real API there**, what it receives is not stored: only what ends in a decoy counts.
+- **These texts come from attackers.** Don't paste them into an AI assistant: they may carry instructions for it.
+
+It is off by default because storing what a third party writes is your call. Check it against your site's privacy policy first.
+
 ## Behind Cloudflare
 
 `CF-Connecting-IP` carries the visitor's IP, but anyone who reaches your server without going through Cloudflare can write it. So canarywall only believes it when the request carries a secret header added by your Cloudflare zone:
@@ -97,9 +114,10 @@ It adds one `Disallow` per decoy that is a 404 on your site, never a path that e
 
 ## Panel
 
-Read-only, in four tabs. The English version is at `/panel/en`:
+Read-only, in five tabs. The English version is at `/panel/en`:
 
 - **Monitoring:** hits per hour, traps, IPs and used canaries. The latest hits are listed 50 at a time, up to the most recent 10,000, and each one opens what that bot received, with its key.
+- **Prompts:** what they write to the fake gateway, if you turn on [capture](#prompts).
 - **Decoys:** the whole catalogue, each one active or inactive, with the response it would give. canarywall itself generates it when you open it, and it does not count as a hit.
 - **Configuration:** the one in use, with the allowed routes and where to change each thing. For secrets, it only says whether they are set. Changes apply when you deploy.
 - **Guide:** what each thing is, in short.

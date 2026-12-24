@@ -22,6 +22,7 @@
 
   <div class="tabs" role="tablist" aria-label="Apartados del panel">
     <button role="tab" id="t-vigilancia" aria-controls="p-vigilancia" aria-selected="true">Vigilancia</button>
+    <button role="tab" id="t-prompts" aria-controls="p-prompts" aria-selected="false" tabindex="-1">Prompts</button>
     <button role="tab" id="t-cebos" aria-controls="p-cebos" aria-selected="false" tabindex="-1">Cebos</button>
     <button role="tab" id="t-config" aria-controls="p-config" aria-selected="false" tabindex="-1">Configuración</button>
     <button role="tab" id="t-guia" aria-controls="p-guia" aria-selected="false" tabindex="-1">Guía</button>
@@ -66,6 +67,16 @@
   </div>
   </section>
 
+  <section role="tabpanel" id="p-prompts" aria-labelledby="t-prompts" tabindex="0" hidden>
+  <div class="aviso ojo"><p><b>Esto lo ha escrito un atacante.</b> No lo pegues en un asistente de IA: puede traer instrucciones para él.</p><p id="captura" role="status"></p></div>
+  <div class="card">
+    <h2 id="t-lista-prompts">Lo que escriben en el falso gateway <span class="hint">· pulsa una fila para ver la conversación</span></h2>
+    <div class="listhead prm" aria-hidden="true"><span class="time">Hora</span><span class="ip">IP</span><span class="modelo">Modelo</span><span class="texto">Prompt</span><span class="cuenta">Mensajes</span><span class="clave">Clave</span></div>
+    <div class="rows" id="prompts" role="group" aria-labelledby="t-lista-prompts"></div>
+    <div class="more"><span class="count" id="cuantos-prompts" role="status"></span><button id="mas-prompts" hidden>Ver más</button></div>
+  </div>
+  </section>
+
   <section role="tabpanel" id="p-cebos" aria-labelledby="t-cebos" tabindex="0" hidden>
   <div class="card">
     <h2>Qué devuelve cada cebo <span class="hint">· pulsa uno para ver la respuesta que recibe el bot</span></h2>
@@ -92,7 +103,8 @@
       <div><dt>Sondeo 404</dt><dd>Antes de servir un cebo, el muro pregunta a la web. Solo hay cebo si la web contesta que ahí no hay nada (404 o 410), así que no hace falta decirle qué páginas tienes.</dd></div>
       <div><dt>Rutas permitidas</dt><dd>La <i>allowlist</i>: rutas que pasan siempre a la web, sin cebo, sin sondeo y sin límite de peticiones.</dd></div>
       <div><dt>Goteo (tarpit)</dt><dd>Las copias y los volcados se entregan a gotas, para que el escáner pierda el tiempo.</dd></div>
-      <div><dt>Toque</dt><dd>Cada vez que un bot recibe un cebo. Se apunta cuándo, desde dónde y qué pidió, pero no lo que envía. La IP y el navegador se borran al cumplirse el plazo que verás en Configuración.</dd></div>
+      <div><dt>Toque</dt><dd>Cada vez que un bot recibe un cebo. Se apunta cuándo, desde dónde y qué pidió, pero no lo que envía, salvo los prompts. La IP y el navegador se borran al cumplirse el plazo que verás en Configuración.</dd></div>
+      <div><dt>Prompt</dt><dd>Lo que un bot escribe en el falso gateway de IA. Solo se guarda si la captura está encendida, con las claves ajenas tapadas, y se borra entero en el mismo plazo que la IP.</dd></div>
       <div><dt>Este panel</dt><dd>Es de solo lectura y solo se abre desde el propio servidor, por un túnel. Las respuestas las genera el muro al abrirlas; mirarlas no cuenta como toque.</dd></div>
     </dl>
     <p>Instalarlo, configurarlo y todo lo demás está en el <a href="https://github.com/saulete/canarywall/blob/main/README.md" target="_blank" rel="noopener noreferrer">README del repositorio</a>.</p>
@@ -113,6 +125,7 @@
     <div class="explain" id="m-explain"></div>
     <div class="modal-tools" id="m-tools"></div>
     <pre class="resp" id="m-body" tabindex="0" role="region" aria-label="Cuerpo de la respuesta"></pre>
+    <div class="chat" id="m-chat" tabindex="0" role="region" aria-label="Conversación" hidden></div>
     <iframe class="render" id="m-frame" title="Respuesta renderizada" sandbox hidden></iframe>
     <div class="modal-note" id="m-note"></div>
   </div>

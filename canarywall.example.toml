@@ -1,7 +1,7 @@
 # Plantilla: cópiala a canarywall.toml y cambia lo que necesites.
 # Todo tiene valor por defecto salvo `upstream`; aquí se ven esos valores.
 # Variables que pisan el fichero: CANARYWALL_UPSTREAM, CANARYWALL_SECRETO, CANARYWALL_ALERTA_WEBHOOK,
-# CANARYWALL_SECRETO_ORIGEN, CANARYWALL_DIAS_DATOS (`dias_datos_personales`) y PORT (solo el puerto de `escucha`). CANARYWALL_CONFIG elige otro fichero.
+# CANARYWALL_SECRETO_ORIGEN, CANARYWALL_DIAS_DATOS (`dias_datos_personales`), CANARYWALL_CAPTURA_PROMPTS y PORT (solo el puerto de `escucha`). CANARYWALL_CONFIG elige otro fichero.
 upstream = "http://127.0.0.1:9000"   # la web real
 escucha = "127.0.0.1:8080"
 panel = "127.0.0.1:8081"             # solo lectura y solo loopback
@@ -66,6 +66,13 @@ max_eventos = 100000         # toques que se conservan; al pasarse un 10 %, se b
 [alerta]
 # webhook = "https://..."    # mejor en CANARYWALL_ALERTA_WEBHOOK
 cada_minutos = 60    # como mucho un aviso por canario en este plazo; y 30 por minuto entre todos
+
+[captura]            # lo que escriben los bots en el falso gateway de IA
+prompts = false      # antes de encenderlo, revisa la política de privacidad de tu web (README)
+fichero = "prompts.jsonl"
+max_lectura_bytes = 131072   # de cada petición; 1 MB como mucho
+max_guardado_bytes = 16384   # de cada prompt; lo que sobra se quita del centro
+max_prompts = 500            # se borran los más viejos, y todos a los `dias_datos_personales`
 
 [robots]
 listar_cebos = false # true añade a robots.txt un Disallow por cada cebo, pero delata el muro

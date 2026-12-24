@@ -22,6 +22,7 @@
 
   <div class="tabs" role="tablist" aria-label="Panel sections">
     <button role="tab" id="t-vigilancia" aria-controls="p-vigilancia" aria-selected="true">Monitoring</button>
+    <button role="tab" id="t-prompts" aria-controls="p-prompts" aria-selected="false" tabindex="-1">Prompts</button>
     <button role="tab" id="t-cebos" aria-controls="p-cebos" aria-selected="false" tabindex="-1">Decoys</button>
     <button role="tab" id="t-config" aria-controls="p-config" aria-selected="false" tabindex="-1">Configuration</button>
     <button role="tab" id="t-guia" aria-controls="p-guia" aria-selected="false" tabindex="-1">Guide</button>
@@ -66,6 +67,16 @@
   </div>
   </section>
 
+  <section role="tabpanel" id="p-prompts" aria-labelledby="t-prompts" tabindex="0" hidden>
+  <div class="aviso ojo"><p><b>An attacker wrote this.</b> Don’t paste it into an AI assistant: it may carry instructions for it.</p><p id="captura" role="status"></p></div>
+  <div class="card">
+    <h2 id="t-lista-prompts">What they write to the fake gateway <span class="hint">· press a row to see the conversation</span></h2>
+    <div class="listhead prm" aria-hidden="true"><span class="time">Time</span><span class="ip">IP</span><span class="modelo">Model</span><span class="texto">Prompt</span><span class="cuenta">Messages</span><span class="clave">Key</span></div>
+    <div class="rows" id="prompts" role="group" aria-labelledby="t-lista-prompts"></div>
+    <div class="more"><span class="count" id="cuantos-prompts" role="status"></span><button id="mas-prompts" hidden>Show more</button></div>
+  </div>
+  </section>
+
   <section role="tabpanel" id="p-cebos" aria-labelledby="t-cebos" tabindex="0" hidden>
   <div class="card">
     <h2>What each decoy returns <span class="hint">· press one to see the response the bot gets</span></h2>
@@ -92,7 +103,8 @@
       <div><dt>404 probe</dt><dd>Before serving a decoy, the wall asks the site. There is only a decoy if the site says nothing is there (404 or 410), so you don’t have to tell it which pages you have.</dd></div>
       <div><dt>Allowed routes</dt><dd>The allowlist: routes that always go to the site, with no decoy, no probe and no rate limit.</dd></div>
       <div><dt>Drip (tarpit)</dt><dd>Backups and dumps are served in small drips, to waste the scanner’s time.</dd></div>
-      <div><dt>Hit</dt><dd>Each time a bot gets a decoy. We log when, from where and what it asked for, but not what it sends. The IP and user agent are deleted after the period shown in Configuration.</dd></div>
+      <div><dt>Hit</dt><dd>Each time a bot gets a decoy. We log when, from where and what it asked for, but not what it sends, except prompts. The IP and user agent are deleted after the period shown in Configuration.</dd></div>
+      <div><dt>Prompt</dt><dd>What a bot writes to the fake AI gateway. It is only stored if capture is on, with other people’s keys masked, and it is deleted whole after the same period as the IP.</dd></div>
       <div><dt>This panel</dt><dd>It is read-only and only opens from the server itself, through a tunnel. The wall generates the responses when you open them; looking does not count as a hit.</dd></div>
     </dl>
     <p>Installing it, configuring it and everything else is in the <a href="https://github.com/saulete/canarywall/blob/main/README.en.md" target="_blank" rel="noopener noreferrer">repository README</a>.</p>
@@ -113,6 +125,7 @@
     <div class="explain" id="m-explain"></div>
     <div class="modal-tools" id="m-tools"></div>
     <pre class="resp" id="m-body" tabindex="0" role="region" aria-label="Response body"></pre>
+    <div class="chat" id="m-chat" tabindex="0" role="region" aria-label="Conversation" hidden></div>
     <iframe class="render" id="m-frame" title="Rendered response" sandbox hidden></iframe>
     <div class="modal-note" id="m-note"></div>
   </div>

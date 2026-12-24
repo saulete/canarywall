@@ -4,7 +4,7 @@
 # DEMO_MAS=100 suma 100 a todos los puertos, para pasarla con otra demo abierta.
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.cargo/bin:$PATH"
-unset PORT CANARYWALL_CONFIG CANARYWALL_SECRETO_ORIGEN CANARYWALL_DIAS_DATOS CANARYWALL_SECRETO CANARYWALL_UPSTREAM CANARYWALL_ALERTA_WEBHOOK
+unset PORT CANARYWALL_CONFIG CANARYWALL_SECRETO_ORIGEN CANARYWALL_DIAS_DATOS CANARYWALL_SECRETO CANARYWALL_UPSTREAM CANARYWALL_ALERTA_WEBHOOK CANARYWALL_CAPTURA_PROMPTS
 D=${DEMO_MAS:-0}
 UPP=$((9000+D)); MP=$((8080+D)); PP=$((8081+D)); RP=$((8090+D)); RPP=$((8091+D)); LP=$((8092+D)); LPP=$((8093+D))
 T=target/demo-$D; rm -rf "$T"; mkdir -p "$T"
@@ -47,9 +47,11 @@ cat >>"$T/cloudflare.toml" <<FIN
 espera_segundos = 5
 [registro]
 fichero = "$T/cloudflare.jsonl"
+[captura]
+fichero = "$T/prompts.jsonl"
 FIN
 E2=$T/cloudflare.jsonl
-CANARYWALL_CONFIG="$T/cloudflare.toml" CANARYWALL_UPSTREAM=$W PORT=$RP CANARYWALL_ALERTA_WEBHOOK=$W/webhook \
+CANARYWALL_CONFIG="$T/cloudflare.toml" CANARYWALL_UPSTREAM=$W PORT=$RP CANARYWALL_ALERTA_WEBHOOK=$W/webhook CANARYWALL_CAPTURA_PROMPTS=true \
   CANARYWALL_SECRETO=secreto-de-la-demo-que-no-vale-para-nada CANARYWALL_SECRETO_ORIGEN=$SO $BIN >"$T/cloudflare.out" 2>&1 & RW=$!
 espera http://127.0.0.1:$RPP/panel
 
@@ -208,10 +210,24 @@ r = json.load(urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/panel
 sys.exit(f["estado"] != 200 or f["ip"] != "198.51.100.72" or base64.b64decode(r["cuerpo"]) != open(sys.argv[2], "rb").read())' $RPP "$T/c2.txt"
 ok $? "desde un toque se ve lo que recibió ese bot, con su clave"
 curl -sI $P/panel/datos | grep -qi '^content-type: application/json'; ok $? "lo que mandan los bots sale como JSON, nunca como HTML"
-mal=0; for r in panel panel/datos panel/cebos panel/cebo panel/config panel/toques panel/toque panel/panel.js; do [ "$(codigo -H 'Host: malo.example' $P/$r) $(codigo -X POST $P/$r)" = "403 405" ] || mal=1; done
+mal=0; for r in panel panel/datos panel/cebos panel/cebo panel/config panel/toques panel/toque panel/prompts panel/prompt panel/panel.js; do [ "$(codigo -H 'Host: malo.example' $P/$r) $(codigo -X POST $P/$r)" = "403 405" ] || mal=1; done
 ok $mal "solo lectura y solo desde local"
 mal=0; for r in panel panel/datos panel/cebos panel/cebo panel/config; do curl -s "http://127.0.0.1:$RPP/$r?id=GET%20/.env" | grep -qF -e "$SO" -e secreto-de-la-demo -e "$W/webhook" && mal=1; done
 ok $mal "los secretos no salen en el panel"
+
+echo "== Prompts"
+prompt() { curl -s "${V0[@]}" -H 'CF-Connecting-IP: 198.51.100.80' -H 'Content-Type: application/json' -o /dev/null -w '%{http_code}' -d "$2" "$1/v1/chat/completions"; }
+igual "$(prompt $R '{"model":"gpt-4o","messages":[{"role":"system","content":"agente"},{"role":"user","content":"<b>FRASE-DEL-BOT</b> sk-DEOTRO1234567890abc"}]}')" 401 "al bot se le contesta lo de siempre"
+sleep 0.5; curl -s "http://127.0.0.1:$RPP/panel/prompts" | python3 -c '
+import json, sys, urllib.request
+d = json.load(sys.stdin); f = d["filas"][0]
+p = json.load(urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/panel/prompt?id=" + f["id"]))
+m = p["mensajes"]
+sys.exit(not (d["activa"] and (f["ip"], f["modelo"], f["mensajes"], f["clave"]) == ("198.51.100.80", "gpt-4o", 2, "ninguna")
+              and [x["rol"] for x in m] == ["system", "user"] and "<b>FRASE-DEL-BOT</b>" in m[1]["texto"] and "DEOTRO" not in m[1]["texto"]))' $RPP
+ok $? "se ve en el panel, con la clave ajena tapada"
+! grep -q FRASE-DEL-BOT "$E2" "$T/cloudflare.out"; ok $? "el texto no sale por el registro ni por stdout"
+prompt $M '{"prompt":"NO-GUARDAR"}' >/dev/null; sleep 0.3; ! grep -rq NO-GUARDAR "$T" && [ ! -e prompts.jsonl ]; ok $? "apagada, que es como viene, no guarda nada"
 
 echo "== Detrás de Cloudflare y otro proxy"
 # Visitante 203.0.113.7 -> Cloudflare 172.67.0.9 -> plataforma -> muro
