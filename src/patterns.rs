@@ -2,13 +2,13 @@
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 
-pub enum Patron {
+pub enum Pattern {
     Exacto(String),
     Carpeta(String),
     Regex(Regex),
 }
 
-impl Patron {
+impl Pattern {
     pub fn new(s: &str) -> Result<Self, String> {
         if let Some(r) = s.strip_prefix("re:") {
             let r = Regex::new(&format!("^(?:{r})$")).map_err(|e| format!("«{s}»: {e}"))?;
@@ -25,27 +25,27 @@ impl Patron {
     }
 
     /// La expresión como se escribió en la config.
-    pub fn sin_anclas(r: &Regex) -> &str {
+    pub fn without_anchors(r: &Regex) -> &str {
         let s = r.as_str();
         s.strip_prefix("^(?:").and_then(|s| s.strip_suffix(")$")).unwrap_or(s)
     }
 
-    pub fn casa(&self, ruta: &str) -> bool {
+    pub fn matches(&self, path: &str) -> bool {
         match self {
-            Self::Exacto(e) => ruta == e,
-            Self::Carpeta(c) => ruta.starts_with(c.as_str()),
-            Self::Regex(r) => r.is_match(ruta),
+            Self::Exacto(e) => path == e,
+            Self::Carpeta(c) => path.starts_with(c.as_str()),
+            Self::Regex(r) => r.is_match(path),
         }
     }
 }
 
-pub fn decodifica(ruta: &str) -> String {
-    percent_decode_str(ruta).decode_utf8_lossy().into_owned()
+pub fn decode(path: &str) -> String {
+    percent_decode_str(path).decode_utf8_lossy().into_owned()
 }
 
 /// Para los cebos: /%2Eenv, //.ENV y /.env/ cuentan como la misma ruta.
-pub fn normaliza(ruta: &str) -> String {
-    decodifica(ruta)
+pub fn normalize(path: &str) -> String {
+    decode(path)
         .to_lowercase()
         .split('/')
         .filter(|s| !s.is_empty())
@@ -60,37 +60,37 @@ mod tests {
     #[test]
     fn normaliza_iguala_las_variantes() {
         for r in ["/.env", "/%2Eenv", "//.ENV", "/.env/", "/%2e%65nv", "///.Env//"] {
-            assert_eq!(normaliza(r), "/.env", "{r}");
+            assert_eq!(normalize(r), "/.env", "{r}");
         }
-        assert_eq!(normaliza("/"), "");
-        assert_eq!(normaliza("/a%2Fb"), "/a/b");
+        assert_eq!(normalize("/"), "");
+        assert_eq!(normalize("/a%2Fb"), "/a/b");
         // Se descodifica una sola vez, como hará la web.
-        assert_eq!(normaliza("/%252Eenv"), "/%2eenv");
-        assert_eq!(normaliza("/%ff%"), "/\u{fffd}%");
+        assert_eq!(normalize("/%252Eenv"), "/%2eenv");
+        assert_eq!(normalize("/%ff%"), "/\u{fffd}%");
     }
 
-    fn casa(patron: &str, ruta: &str) -> bool {
-        Patron::new(patron).unwrap_or_else(|e| panic!("{e}")).casa(ruta)
+    fn matches(patron: &str, path: &str) -> bool {
+        Pattern::new(patron).unwrap_or_else(|e| panic!("{e}")).matches(path)
     }
 
     #[test]
     fn exacta_carpeta_y_regex() {
-        assert!(casa("/robots.txt", "/robots.txt") && !casa("/robots.txt", "/robots.txt.bak"));
-        assert!(casa("/assets/*", "/assets/a/b.js"));
-        assert!(!casa("/assets/*", "/assets") && !casa("/assets/*", "/assets-viejos/a"));
-        assert!(casa("re:/v[0-9]+/x", "/v12/x"));
+        assert!(matches("/robots.txt", "/robots.txt") && !matches("/robots.txt", "/robots.txt.bak"));
+        assert!(matches("/assets/*", "/assets/a/b.js"));
+        assert!(!matches("/assets/*", "/assets") && !matches("/assets/*", "/assets-viejos/a"));
+        assert!(matches("re:/v[0-9]+/x", "/v12/x"));
     }
 
     #[test]
     fn la_regex_casa_la_ruta_entera() {
-        assert!(!casa("re:/a|/b", "/a/.env") && !casa("re:/a|/b", "/x/b"));
-        assert!(casa("re:/a|/b", "/b"));
+        assert!(!matches("re:/a|/b", "/a/.env") && !matches("re:/a|/b", "/x/b"));
+        assert!(matches("re:/a|/b", "/b"));
     }
 
     #[test]
     fn los_patrones_malos_no_arrancan() {
         for malo in ["", "robots.txt", "*", "/a*", "/*/b", "/a/*.js", "re:("] {
-            assert!(Patron::new(malo).is_err(), "{malo}");
+            assert!(Pattern::new(malo).is_err(), "{malo}");
         }
     }
 }

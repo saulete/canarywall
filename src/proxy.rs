@@ -15,8 +15,8 @@ use futures_util::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cerrojo::Coge,
-    origen::{junta, Origen},
+    lock::Take,
+    origin::{join, Origen},
 };
 
 const CONEXION: Duration = Duration::from_secs(3);
@@ -45,23 +45,23 @@ pub struct Config {
     /// "original" (el que pidió el visitante), "upstream" o un valor fijo.
     host: String,
     /// Espera máxima sin cabeceras del upstream y sin que avance la subida.
-    espera_segundos: u64,
+    timeout_seconds: u64,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { host: "original".into(), espera_segundos: 60 }
+        Self { host: "original".into(), timeout_seconds: 60 }
     }
 }
 
 pub struct Proxy {
     upstream: String,
     cfg: Config,
-    cliente: reqwest::Client,
-    huella: Mutex<Option<HeaderMap>>,
+    client: reqwest::Client,
+    fingerprint: Mutex<Option<HeaderMap>>,
 }
 
-pub fn cliente() -> reqwest::Result<reqwest::Client> {
+pub fn client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .connect_timeout(CONEXION)
         .pool_idle_timeout(OCIOSA)
@@ -71,14 +71,14 @@ pub fn cliente() -> reqwest::Result<reqwest::Client> {
 }
 
 impl Proxy {
-    pub fn new(upstream: &str, cfg: Config, cliente: reqwest::Client) -> Result<Self, String> {
+    pub fn new(upstream: &str, cfg: Config, client: reqwest::Client) -> Result<Self, String> {
         reqwest::Url::parse(upstream).map_err(|e| format!("upstream: {e}"))?;
         HeaderValue::from_str(&cfg.host).map_err(|e| format!("host: {e}"))?;
         Ok(Self {
             upstream: upstream.trim_end_matches('/').to_string(),
             cfg,
-            cliente,
-            huella: Mutex::default(),
+            client,
+            fingerprint: Mutex::default(),
         })
     }
 
@@ -90,24 +90,24 @@ impl Proxy {
     }
 
     /// Pide la portada hasta conocer la huella; después la refresca el tráfico normal.
-    pub async fn sondea_huella(&self) {
+    pub async fn probe_fingerprint(&self) {
         let mut pausa = Duration::from_secs(1);
-        while self.huella.coge().is_none() {
-            let peticion = self.cliente.get(format!("{}/", self.upstream));
-            if let Ok(r) = peticion.timeout(Duration::from_secs(10)).send().await {
-                self.aprende_huella(r.status(), r.headers());
+        while self.fingerprint.take().is_none() {
+            let request = self.client.get(format!("{}/", self.upstream));
+            if let Ok(r) = request.timeout(Duration::from_secs(10)).send().await {
+                self.learn_fingerprint(r.status(), r.headers());
             }
             tokio::time::sleep(pausa).await;
             pausa = (pausa * 2).min(Duration::from_secs(60));
         }
     }
 
-    fn aprende_huella(&self, estado: StatusCode, cab: &HeaderMap) {
+    fn learn_fingerprint(&self, status: StatusCode, cab: &HeaderMap) {
         let html = cab
             .get(header::CONTENT_TYPE)
             .is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
         // Se prefiere una página; si la web no sirve HTML, vale lo primero que conteste.
-        if estado.is_server_error() || (!html && self.huella.coge().is_some()) {
+        if status.is_server_error() || (!html && self.fingerprint.take().is_some()) {
             return;
         }
         let mut nueva = HeaderMap::new();
@@ -116,11 +116,11 @@ impl Proxy {
                 nueva.append(HeaderName::from_static(n), v.clone());
             }
         }
-        *self.huella.coge() = Some(nueva);
+        *self.fingerprint.take() = Some(nueva);
     }
 
-    pub fn pon_huella(&self, cab: &mut HeaderMap) {
-        if let Some(h) = &*self.huella.coge() {
+    pub fn set_fingerprint(&self, cab: &mut HeaderMap) {
+        if let Some(h) = &*self.fingerprint.take() {
             for (n, v) in h {
                 cab.append(n, v.clone());
             }
@@ -128,18 +128,18 @@ impl Proxy {
     }
 
     /// ¿No hay nada en esta ruta? Se pregunta con el Host del visitante y sin sus credenciales.
-    pub async fn da_404(&self, ruta: &str, visitante: &HeaderMap, fiable: bool) -> bool {
-        let Some(url) = self.url(ruta) else {
+    pub async fn gives_404(&self, path: &str, visitor: &HeaderMap, reliable: bool) -> bool {
+        let Some(url) = self.url(path) else {
             return false;
         };
         let mut cab = HeaderMap::new();
         for n in ["host", "x-forwarded-host", "x-forwarded-proto"] {
-            if let Some(v) = visitante.get(n) {
+            if let Some(v) = visitor.get(n) {
                 cab.insert(n, v.clone());
             }
         }
-        self.cabeceras_ida(&mut cab, IpAddr::from([127, 0, 0, 1]), fiable);
-        let r = self.cliente.get(url).headers(cab).send().await;
+        self.cabeceras_ida(&mut cab, IpAddr::from([127, 0, 0, 1]), reliable);
+        let r = self.client.get(url).headers(cab).send().await;
         r.is_ok_and(|r| matches!(r.status(), StatusCode::NOT_FOUND | StatusCode::GONE))
     }
 
@@ -149,14 +149,14 @@ impl Proxy {
         let html = "<html><head><title>502 Bad Gateway</title></head>\
                     <body><h1>502 Bad Gateway</h1></body></html>\n";
         let mut r = (StatusCode::BAD_GATEWAY, Html(html)).into_response();
-        self.pon_huella(r.headers_mut());
+        self.set_fingerprint(r.headers_mut());
         r
     }
 
     /// Host y X-Forwarded-* tal como los necesita la web de detrás.
-    fn cabeceras_ida(&self, cab: &mut HeaderMap, conexion: IpAddr, fiable: bool) {
-        quita_salto(cab);
-        if !fiable {
+    fn cabeceras_ida(&self, cab: &mut HeaderMap, connection: IpAddr, reliable: bool) {
+        strip_newline(cab);
+        if !reliable {
             cab.remove("x-forwarded-host");
             // El esquema sí lo pone la plataforma en toda petición, y quitarlo podría meter en un bucle a
             // una web que redirige a https. Solo se descarta lo que no es un esquema.
@@ -183,28 +183,28 @@ impl Proxy {
         }
         cab.entry("x-forwarded-proto")
             .or_insert(HeaderValue::from_static("http"));
-        let xff = match junta(cab, "x-forwarded-for") {
-            Some(p) => format!("{p}, {conexion}"),
-            None => conexion.to_string(),
+        let xff = match join(cab, "x-forwarded-for") {
+            Some(p) => format!("{p}, {connection}"),
+            None => connection.to_string(),
         };
         if let Ok(v) = HeaderValue::from_str(&xff) {
             cab.insert("x-forwarded-for", v);
         }
     }
 
-    pub async fn reenvia(&self, url: reqwest::Url, origen: &Origen, req: Request) -> Response {
-        let (partes, cuerpo) = req.into_parts();
+    pub async fn forward(&self, url: reqwest::Url, origin: &Origen, req: Request) -> Response {
+        let (partes, body) = req.into_parts();
         let mut cab = partes.headers;
-        self.cabeceras_ida(&mut cab, origen.conexion, origen.fiable);
+        self.cabeceras_ida(&mut cab, origin.connection, origin.reliable);
 
-        let espera = Duration::from_secs(self.cfg.espera_segundos);
-        let mut salida = self.cliente.request(partes.method, url).headers(cab);
+        let espera = Duration::from_secs(self.cfg.timeout_seconds);
+        let mut salida = self.client.request(partes.method, url).headers(cab);
         let actividad = Arc::new(Mutex::new(Instant::now()));
-        if !cuerpo.is_end_stream() {
+        if !body.is_end_stream() {
             let reloj = actividad.clone();
             salida = salida.body(reqwest::Body::wrap_stream(
-                cuerpo.into_data_stream().inspect(move |_| {
-                    *reloj.coge() = Instant::now();
+                body.into_data_stream().inspect(move |_| {
+                    *reloj.take() = Instant::now();
                 }),
             ));
         }
@@ -212,29 +212,29 @@ impl Proxy {
         let envio = salida.send();
         tokio::pin!(envio);
         let resp = loop {
-            let limite = *actividad.coge() + espera;
+            let ratelimit = *actividad.take() + espera;
             tokio::select! {
                 r = &mut envio => match r {
                     Ok(r) => break r,
                     // Sin URL: la query puede llevar datos del visitante.
                     Err(e) => return self.error_502(&format!("{:?}", e.without_url())),
                 },
-                _ = tokio::time::sleep_until(limite.into()) => {
-                    if *actividad.coge() + espera <= Instant::now() {
+                _ = tokio::time::sleep_until(ratelimit.into()) => {
+                    if *actividad.take() + espera <= Instant::now() {
                         return self.error_502("no responde a tiempo");
                     }
                 }
             }
         };
-        self.aprende_huella(resp.status(), resp.headers());
+        self.learn_fingerprint(resp.status(), resp.headers());
         de_vuelta(resp)
     }
 }
 
 fn de_vuelta(resp: reqwest::Response) -> Response {
-    let estado = resp.status();
+    let status = resp.status();
     let mut cab = resp.headers().clone();
-    quita_salto(&mut cab);
+    strip_newline(&mut cab);
     let trozos = stream::unfold(Some(resp.bytes_stream().boxed()), |s| async {
         let mut s = s?;
         match tokio::time::timeout(SILENCIO, s.next()).await {
@@ -245,13 +245,13 @@ fn de_vuelta(resp: reqwest::Response) -> Response {
         }
     });
     let mut salida = Response::new(Body::from_stream(trozos));
-    *salida.status_mut() = estado;
+    *salida.status_mut() = status;
     *salida.headers_mut() = cab;
     salida
 }
 
 /// Cabeceras que solo valen para un salto y no se reenvían.
-fn quita_salto(cab: &mut HeaderMap) {
+fn strip_newline(cab: &mut HeaderMap) {
     let nombradas: Vec<HeaderName> = cab
         .get_all(header::CONNECTION)
         .iter()

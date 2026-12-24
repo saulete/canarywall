@@ -2,24 +2,24 @@
 //!
 //! Por cada petición: (1) ruta permitida, pasa; (2) ruta de cebo, se pregunta al upstream y
 //! solo si da 404 o 410 sale el cebo; (3) lo demás, proxy normal.
-mod ajustes;
-mod alerta;
-mod canario;
-mod catalogo;
-mod cerrojo;
-mod limite;
-mod memoria;
-mod origen;
+mod settings;
+mod alert;
+mod canary;
+mod catalog;
+mod lock;
+mod ratelimit;
+mod store;
+mod origin;
 mod panel;
-mod patrones;
+mod patterns;
 mod prompts;
 mod proxy;
-mod registro;
+mod log;
 mod robots;
-mod servidor;
-mod trampas;
+mod server;
+mod traps;
 #[cfg(test)]
-mod pruebas;
+mod tests;
 
 use std::{
     future::IntoFuture,
@@ -37,75 +37,75 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use patrones::Patron;
+use patterns::Pattern;
 
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Config {
-    #[serde(serialize_with = "ajustes::sin_clave")]
+    #[serde(serialize_with = "settings::without_key")]
     upstream: String,
-    escucha: SocketAddr,
+    listen: SocketAddr,
     panel: SocketAddr,
-    secreto: String,
-    permitidas: Permitidas,
-    cebos: catalogo::Familias,
-    trampa: Vec<trampas::Extra>,
-    sondeo: trampas::Sondeo,
-    tarpit: trampas::Tarpit,
-    origen: origen::Config,
+    secret: String,
+    allowed: Allowed,
+    decoys: catalog::Families,
+    trap: Vec<traps::Extra>,
+    probe: traps::Probe,
+    tarpit: traps::Tarpit,
+    origin: origin::Config,
     proxy: proxy::Config,
-    limite: limite::Config,
-    registro: registro::Config,
-    alerta: alerta::Config,
+    ratelimit: ratelimit::Config,
+    log: log::Config,
+    alert: alert::Config,
     robots: robots::Config,
-    servidor: servidor::Config,
-    captura: prompts::Config,
+    server: server::Config,
+    capture: prompts::Config,
     /// Modo crédulo: con la clave-canario, el falso gateway devuelve un 200 plausible en vez del 429
     /// de cuota, para que el atacante siga la conversación y suelte toda la cadena de jailbreak y el
     /// "cerebro" de su agente. Apagado por defecto: enciéndelo solo en un despliegue-señuelo.
-    credulo: bool,
+    credulous: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             upstream: String::new(),
-            escucha: ([127, 0, 0, 1], 8080).into(),
+            listen: ([127, 0, 0, 1], 8080).into(),
             panel: ([127, 0, 0, 1], 8081).into(),
-            secreto: "canarywall.secreto".into(),
-            permitidas: Default::default(),
-            cebos: Default::default(),
-            trampa: Vec::new(),
-            sondeo: Default::default(),
+            secret: "canarywall.secret".into(),
+            allowed: Default::default(),
+            decoys: Default::default(),
+            trap: Vec::new(),
+            probe: Default::default(),
             tarpit: Default::default(),
-            origen: Default::default(),
+            origin: Default::default(),
             proxy: Default::default(),
-            limite: Default::default(),
-            registro: Default::default(),
-            alerta: Default::default(),
+            ratelimit: Default::default(),
+            log: Default::default(),
+            alert: Default::default(),
             robots: Default::default(),
-            servidor: Default::default(),
-            captura: Default::default(),
-            credulo: false,
+            server: Default::default(),
+            capture: Default::default(),
+            credulous: false,
         }
     }
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
-struct Permitidas {
+struct Allowed {
     /// Añade también las de `PERMITIDAS`.
-    por_defecto: bool,
-    rutas: Vec<String>,
+    defaults: bool,
+    paths: Vec<String>,
 }
 
-impl Default for Permitidas {
+impl Default for Allowed {
     fn default() -> Self {
-        Self { por_defecto: true, rutas: Vec::new() }
+        Self { defaults: true, paths: Vec::new() }
     }
 }
 
-const PERMITIDAS: [&str; 7] = [
+const ALLOWED: [&str; 7] = [
     "/robots.txt",
     "/sitemap.xml",
     "/favicon.ico",
@@ -115,20 +115,20 @@ const PERMITIDAS: [&str; 7] = [
     "/_health",
 ];
 
-struct Muro {
-    ajustes: ajustes::Ajustes,
-    permitidas: Vec<Patron>,
-    origen: origen::Config,
-    limite: limite::Limite,
+struct Wall {
+    settings: settings::Settings,
+    allowed: Vec<Pattern>,
+    origin: origin::Config,
+    ratelimit: ratelimit::Limiter,
     robots: robots::Robots,
     proxy: proxy::Proxy,
-    trampas: trampas::Trampas,
+    traps: traps::Traps,
     prompts: Arc<prompts::Prompts>,
 }
 
-impl Muro {
-    fn permitida(&self, ruta: &str) -> bool {
-        self.permitidas.iter().any(|p| p.casa(ruta))
+impl Wall {
+    fn allowed(&self, path: &str) -> bool {
+        self.allowed.iter().any(|p| p.matches(path))
     }
 }
 
@@ -136,46 +136,46 @@ type Error = Box<dyn std::error::Error>;
 
 #[tokio::main]
 async fn main() {
-    if let Err(e) = arranca().await {
+    if let Err(e) = start().await {
         eprintln!("canarywall: {e}");
         std::process::exit(1);
     }
 }
 
 /// `var`: las variables de entorno.
-fn config(var: impl Fn(&str) -> Option<String>) -> Result<(Config, ajustes::Procedencia), Error> {
+fn config(var: impl Fn(&str) -> Option<String>) -> Result<(Config, settings::Provenance), Error> {
     let elegido = var("CANARYWALL_CONFIG");
-    let fichero = elegido.as_deref().unwrap_or("canarywall.toml");
-    let texto = match std::fs::read_to_string(fichero) {
+    let file = elegido.as_deref().unwrap_or("canarywall.toml");
+    let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
         // Sin fichero valen los valores por defecto, salvo que se pidiera uno concreto.
         Err(e) if elegido.is_none() && e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{fichero}: {e}").into()),
+        Err(e) => return Err(format!("{file}: {e}").into()),
     };
-    let mut cfg: Config = toml::from_str(&texto).map_err(|e| format!("{fichero}: {e}"))?;
-    let mut de = ajustes::Procedencia::new(fichero, &toml::from_str(&texto)?);
+    let mut cfg: Config = toml::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
+    let mut de = settings::Provenance::new(file, &toml::from_str(&text)?);
     if let Some(u) = var("CANARYWALL_UPSTREAM") {
         de.variable("upstream", "CANARYWALL_UPSTREAM");
         cfg.upstream = u;
     }
-    if let Some(w) = var("CANARYWALL_ALERTA_WEBHOOK") {
-        de.variable("alerta.webhook", "CANARYWALL_ALERTA_WEBHOOK");
-        cfg.alerta.webhook = Some(w);
+    if let Some(w) = var("CANARYWALL_ALERT_WEBHOOK") {
+        de.variable("alert.webhook", "CANARYWALL_ALERT_WEBHOOK");
+        cfg.alert.webhook = Some(w);
     }
-    if let Some(d) = var("CANARYWALL_DIAS_DATOS") {
-        de.variable("registro.dias_datos_personales", "CANARYWALL_DIAS_DATOS");
-        cfg.registro.dias_datos_personales =
-            d.parse().map_err(|e| format!("CANARYWALL_DIAS_DATOS: {e}"))?;
+    if let Some(d) = var("CANARYWALL_DATA_DAYS") {
+        de.variable("log.personal_data_days", "CANARYWALL_DATA_DAYS");
+        cfg.log.personal_data_days =
+            d.parse().map_err(|e| format!("CANARYWALL_DATA_DAYS: {e}"))?;
     }
-    if let Some(c) = var("CANARYWALL_CAPTURA_PROMPTS") {
-        de.variable("captura.prompts", "CANARYWALL_CAPTURA_PROMPTS");
-        cfg.captura.prompts = c.trim().parse().map_err(|_| "CANARYWALL_CAPTURA_PROMPTS: true o false")?;
+    if let Some(c) = var("CANARYWALL_CAPTURE_PROMPTS") {
+        de.variable("capture.prompts", "CANARYWALL_CAPTURE_PROMPTS");
+        cfg.capture.prompts = c.trim().parse().map_err(|_| "CANARYWALL_CAPTURE_PROMPTS: true o false")?;
     }
-    cfg.captura.valida()?;
+    cfg.capture.validate()?;
     // Muchas plataformas dicen en PORT dónde escuchar; la IP sigue siendo la de la config.
     if let Some(p) = var("PORT") {
-        de.variable("escucha", "PORT");
-        cfg.escucha.set_port(p.parse().map_err(|e| format!("PORT: {e}"))?);
+        de.variable("listen", "PORT");
+        cfg.listen.set_port(p.parse().map_err(|e| format!("PORT: {e}"))?);
     }
     if cfg.upstream.is_empty() {
         return Err("falta `upstream` (o CANARYWALL_UPSTREAM): la URL de la web que va detrás".into());
@@ -184,89 +184,89 @@ fn config(var: impl Fn(&str) -> Option<String>) -> Result<(Config, ajustes::Proc
         return Err("`panel` tiene que escuchar en loopback".into());
     }
     // Este lo lee `canario::Secreto::carga`.
-    if var("CANARYWALL_SECRETO").is_some() {
-        de.variable("secreto", "CANARYWALL_SECRETO");
+    if var("CANARYWALL_SECRET").is_some() {
+        de.variable("secret", "CANARYWALL_SECRET");
     }
-    if let Some(s) = var("CANARYWALL_SECRETO_ORIGEN") {
-        de.variable("origen.secreto", "CANARYWALL_SECRETO_ORIGEN");
-        cfg.origen.secreto = Some(s);
+    if let Some(s) = var("CANARYWALL_ORIGIN_SECRET") {
+        de.variable("origin.secret", "CANARYWALL_ORIGIN_SECRET");
+        cfg.origin.secret = Some(s);
     }
-    cfg.origen.valida()?;
-    if cfg.origen.secreto.is_none() && !cfg.limite.cabecera_bot_verificado.is_empty() {
-        eprintln!("límite por IP: sin CANARYWALL_SECRETO_ORIGEN no se exime a los bots verificados.");
+    cfg.origin.validate()?;
+    if cfg.origin.secret.is_none() && !cfg.ratelimit.verified_bot_header.is_empty() {
+        eprintln!("límite por IP: sin CANARYWALL_ORIGIN_SECRET no se exime a los bots verificados.");
     }
     Ok((cfg, de))
 }
 
-fn permitidas(p: &Permitidas) -> Result<Vec<Patron>, String> {
-    let de_serie = PERMITIDAS.iter().copied().filter(|_| p.por_defecto);
-    p.rutas.iter().map(String::as_str).chain(de_serie).map(Patron::new).collect()
+fn allowed(p: &Allowed) -> Result<Vec<Pattern>, String> {
+    let builtin = ALLOWED.iter().copied().filter(|_| p.defaults);
+    p.paths.iter().map(String::as_str).chain(builtin).map(Pattern::new).collect()
 }
 
 /// El muro entero, sin escuchar todavía.
-fn monta(cfg: Config, procedencia: ajustes::Procedencia) -> Result<(Arc<Muro>, Arc<registro::Registro>), Error> {
-    let ajustes = ajustes::Ajustes::new(&cfg, procedencia);
-    let permitidas = permitidas(&cfg.permitidas)?;
-    let permitida = |r: &str| permitidas.iter().any(|p| p.casa(r));
+fn build(cfg: Config, provenance: settings::Provenance) -> Result<(Arc<Wall>, Arc<log::Log>), Error> {
+    let settings = settings::Settings::new(&cfg, provenance);
+    let allowed = allowed(&cfg.allowed)?;
+    let is_allowed = |r: &str| allowed.iter().any(|p| p.matches(r));
 
-    let cliente = proxy::cliente()?;
-    let secreto = canario::Secreto::carga(&cfg.secreto)?;
-    let dias = cfg.registro.dias_datos_personales;
-    let prompts = Arc::new(prompts::Prompts::new(cfg.captura, dias, secreto.clone()));
-    let registro = Arc::new(registro::Registro::new(cfg.registro));
-    let trampas = trampas::Trampas::new(
-        &cfg.cebos,
-        cfg.trampa,
-        cfg.sondeo,
+    let client = proxy::client()?;
+    let secret = canary::Secret::load(&cfg.secret)?;
+    let dias = cfg.log.personal_data_days;
+    let prompts = Arc::new(prompts::Prompts::new(cfg.capture, dias, secret.clone()));
+    let log = Arc::new(log::Log::new(cfg.log));
+    let traps = traps::Traps::new(
+        &cfg.decoys,
+        cfg.trap,
+        cfg.probe,
         cfg.tarpit,
-        secreto,
-        registro.clone(),
-        alerta::Alerta::new(cfg.alerta, cliente.clone()),
+        secret,
+        log.clone(),
+        alert::Alert::new(cfg.alert, client.clone()),
     )?
-    .con_pasarela(permitida)
-    .con_credulo(cfg.credulo);
-    let en_robots = trampas.exactas().into_iter().filter(|r| !permitida(r)).collect();
-    let muro = Arc::new(Muro {
-        ajustes,
-        robots: robots::Robots::new(cfg.robots, en_robots),
-        permitidas,
-        origen: cfg.origen,
-        limite: limite::Limite::new(cfg.limite),
-        proxy: proxy::Proxy::new(&cfg.upstream, cfg.proxy, cliente)?,
-        trampas,
+    .con_pasarela(is_allowed)
+    .con_credulo(cfg.credulous);
+    let in_robots = traps.exactas().into_iter().filter(|r| !is_allowed(r)).collect();
+    let wall = Arc::new(Wall {
+        settings,
+        robots: robots::Robots::new(cfg.robots, in_robots),
+        allowed,
+        origin: cfg.origin,
+        ratelimit: ratelimit::Limiter::new(cfg.ratelimit),
+        proxy: proxy::Proxy::new(&cfg.upstream, cfg.proxy, client)?,
+        traps,
         prompts,
     });
-    Ok((muro, registro))
+    Ok((wall, log))
 }
 
-async fn arranca() -> Result<(), Error> {
-    let (mut cfg, procedencia) = config(|v| std::env::var(v).ok())?;
-    let (escucha, panel, upstream) = (cfg.escucha, cfg.panel, cfg.upstream.clone());
-    let servidor = std::mem::take(&mut cfg.servidor);
-    let (muro, registro) = monta(cfg, procedencia)?;
+async fn start() -> Result<(), Error> {
+    let (mut cfg, provenance) = config(|v| std::env::var(v).ok())?;
+    let (listen, panel, upstream) = (cfg.listen, cfg.panel, cfg.upstream.clone());
+    let server = std::mem::take(&mut cfg.server);
+    let (wall, log) = build(cfg, provenance)?;
 
-    let l_publico = tokio::net::TcpListener::bind(escucha).await?;
+    let l_publico = tokio::net::TcpListener::bind(listen).await?;
     let l_panel = tokio::net::TcpListener::bind(panel).await?;
-    eprintln!("canarywall en http://{escucha} -> {upstream}");
+    eprintln!("canarywall en http://{listen} -> {upstream}");
     eprintln!("panel en http://{panel}/panel");
 
-    let m = muro.clone();
-    tokio::spawn(async move { m.proxy.sondea_huella().await });
-    let r = registro.clone();
-    tokio::spawn(async move { r.caduca().await });
-    tokio::spawn(muro.prompts.clone().caduca());
+    let m = wall.clone();
+    tokio::spawn(async move { m.proxy.probe_fingerprint().await });
+    let r = log.clone();
+    tokio::spawn(async move { r.expire().await });
+    tokio::spawn(wall.prompts.clone().expire());
 
-    tokio::spawn(axum::serve(l_panel, panel::rutas(muro.clone(), registro)).into_future());
-    servidor::sirve(l_publico, publico(muro), &servidor, parada()).await;
+    tokio::spawn(axum::serve(l_panel, panel::paths(wall.clone(), log)).into_future());
+    server::serve(l_publico, publico(wall), &server, shutdown()).await;
     Ok(())
 }
 
-fn publico(muro: Arc<Muro>) -> Router {
-    Router::new().fallback(entrada).with_state(muro)
+fn publico(wall: Arc<Wall>) -> Router {
+    Router::new().fallback(handle).with_state(wall)
 }
 
 /// Ctrl-C o el SIGTERM que manda la plataforma en cada despliegue.
-async fn parada() {
+async fn shutdown() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };
@@ -281,31 +281,31 @@ async fn parada() {
     ctrl_c.await
 }
 
-async fn entrada(
-    State(muro): State<Arc<Muro>>,
-    ConnectInfo(conexion): ConnectInfo<SocketAddr>,
+async fn handle(
+    State(wall): State<Arc<Wall>>,
+    ConnectInfo(connection): ConnectInfo<SocketAddr>,
     mut req: Request<Body>,
 ) -> Response {
-    let conexion = conexion.ip().to_canonical();
-    let origen = muro.origen.resuelve(req.headers(), conexion);
+    let connection = connection.ip().to_canonical();
+    let origin = wall.origin.resolve(req.headers(), connection);
     // Ni la web ni el log tienen por qué ver el secreto del proxy.
-    req.headers_mut().remove(&muro.origen.cabecera_secreta);
+    req.headers_mut().remove(&wall.origin.secret_header);
     let pq = req.uri().path_and_query().map_or("/", |p| p.as_str());
     // La URL ya normalizada (sin ../) decide qué hacer y es la misma que ve el upstream.
-    let url = match muro.proxy.url(pq) {
+    let url = match wall.proxy.url(pq) {
         Some(u) if req.method() != Method::CONNECT => u,
         _ => return StatusCode::BAD_REQUEST.into_response(),
     };
 
-    let ruta = patrones::decodifica(url.path());
-    if muro.permitida(&ruta) {
-        if ruta == "/robots.txt" {
-            return muro.robots.responde(&muro.proxy, url, &origen, req).await;
+    let path = patterns::decode(url.path());
+    if wall.allowed(&path) {
+        if path == "/robots.txt" {
+            return wall.robots.respond(&wall.proxy, url, &origin, req).await;
         }
-        return muro.proxy.reenvia(url, &origen, req).await;
+        return wall.proxy.forward(url, &origin, req).await;
     }
 
-    if !muro.limite.deja_pasar(&origen, req.headers(), Instant::now()) {
+    if !wall.ratelimit.allow(&origin, req.headers(), Instant::now()) {
         let mut r = (
             StatusCode::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, "5")],
@@ -313,29 +313,29 @@ async fn entrada(
                   <body><h1>429 Too Many Requests</h1></body></html>\n"),
         )
             .into_response();
-        muro.proxy.pon_huella(r.headers_mut());
+        wall.proxy.set_fingerprint(r.headers_mut());
         return r;
     }
 
-    let Some(trampa) = muro.trampas.busca(url.path()) else {
-        return muro.proxy.reenvia(url, &origen, req).await;
+    let Some(trap) = wall.traps.find(url.path()) else {
+        return wall.proxy.forward(url, &origin, req).await;
     };
-    let visita = muro.trampas.visita(&url, &req);
+    let visit = wall.traps.visit(&url, &req);
     // Antes de reenviarla: después, el cuerpo ya se ha ido a la web. Si la ruta existe, la copia se tira.
-    let (req, copia) = if muro.trampas.lleva_prompt(trampa, &visita) {
-        muro.prompts.lee(req).await
+    let (req, copy) = if wall.traps.has_prompt(trap, &visit) {
+        wall.prompts.read(req).await
     } else {
         (req, None)
     };
     // El sondeo es la propia petición: si la ruta existe, el visitante recibe su respuesta tal
     // cual. Un canario nuestro no se pregunta: nadie legítimo lo tiene.
-    if !visita.trae_canario && !muro.trampas.consta_que_falta(&visita) {
-        let resp = muro.proxy.reenvia(url, &origen, req).await;
-        if !muro.trampas.toca_cebo(&visita, resp.status()) {
+    if !visit.has_canary && !wall.traps.known_missing(&visit) {
+        let resp = wall.proxy.forward(url, &origin, req).await;
+        if !wall.traps.hits_decoy(&visit, resp.status()) {
             return resp;
         }
     }
-    let mut resp = muro.trampas.responde(trampa, &visita, &origen, copia);
-    muro.proxy.pon_huella(resp.headers_mut());
+    let mut resp = wall.traps.respond(trap, &visit, &origin, copy);
+    wall.proxy.set_fingerprint(resp.headers_mut());
     resp
 }
