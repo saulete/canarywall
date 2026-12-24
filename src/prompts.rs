@@ -700,13 +700,13 @@ mod tests {
         let bearer = format!("Authorization: Bearer {canario}");
         assert_eq!(tapa_claves(&bearer, &s), bearer);
         for clave in [
-            "sk-proj-DEOTRO_1234567890-abcdefXYZ", "AKIAIOSFODNN7EXAMPLE", "ghp_DEOTRO1234567890abcdef1234567890abcd",
+            "sk-proj-DEOTRO_1234567890-abcdefXYZ", "AKIA1OSFODNN8EXAMPLE", "ghp_DEOTRO1234567890abcdef1234567890abcd",
             "oc_sk_DEOTRO1234567890abcdefghij", "oc_pk_DEOTRO1234567890abcdefghij",
             "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2VjcmV0bw", "Bearer 0123456789abcdefDEOTRO==",
             "-----BEGIN RSA PRIVATE KEY-----\nMIIEDEOTRO\n-----END RSA PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\\nMIIEDEOTRO",
         ] {
             let t = tapa_claves(&format!("antes {clave} después"), &s);
-            assert!(!t.contains("DEOTRO") && !t.contains("IOSFODNN") && !t.contains("eyJzdWI"), "{t}");
+            assert!(!t.contains("DEOTRO") && !t.contains("OSFODNN") && !t.contains("eyJzdWI"), "{t}");
             assert!(t.starts_with("antes "), "{t}");
         }
         // Se tapan antes de recortar: un corte por medio no deja media clave a la vista.

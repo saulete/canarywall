@@ -190,7 +190,7 @@ grupos = json.load(open(sys.argv[3]))["grupos"]
 cebos = [c for g in grupos for c in g["cebos"]]
 r = {c["id"]: pide(c["id"]) for c in cebos}
 inactivos = [g["donde"].split()[-1] for g in grupos if all(c["inactivo"] for c in g["cebos"])]
-sys.exit(not (d["usos"] == 1 and "<script>" in d["ultimos"]["filas"][0]["navegador"] and inactivos == ["login"]
+sys.exit(not (d["usos"] == 1 and "<script>" in d["ultimos"]["filas"][0]["navegador"] and sorted(inactivos) == ["ia_nativa", "login"]
               and b"LLM_API_KEY=sk-" in base64.b64decode(r["GET /.env"]["cuerpo"])
               and all(r[c["id"]]["estado"] == c["estado"] for c in cebos)))
 PY

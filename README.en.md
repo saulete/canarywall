@@ -55,7 +55,10 @@ Copy `canarywall.example.toml` to `canarywall.toml`: it lists every option with 
 | `copias` (backups) | `backup.zip`, `db.sql`, `dump.sql`, `*.bak` | yes |
 | `nube` (cloud) | `.aws/credentials`, `.ssh/id_rsa`, `.npmrc`, `.kube/config`, `credentials.json` | yes |
 | `ia` (AI) | `/v1/models`, `/v1/chat/completions`, `/llm`, `/litellm`, `/.well-known/ai-plugin.json` | yes |
+| `ia_nativa` | native Ollama (`/api/tags`, `/api/chat`, `/api/generate`…) and Anthropic (`/v1/messages`) | **no** |
 | `login` | `/wp-login.php`, `/wp-admin`, `/admin` | **no** |
+
+`ia_nativa` advertises an open, keyless LLM (Ollama needs no key), which attracts *LLMjacking* traffic. Handy in a lab to study an attacker; on a normal site, better left off. The canary-bearing OpenAI gateway (`ia`) does not depend on it.
 
 ### Before you turn on `login`
 
@@ -69,6 +72,7 @@ On first start it generates a secret in `canarywall.secreto`. It uses that secre
 - **Without a persistent disk**, set `CANARYWALL_SECRETO` (32 characters or more). Otherwise each deploy generates a new one, and canaries already handed out are no longer recognised.
 - **Only the `sk-…` canaries alert, and only when used against your site.** The fake AWS, SSH, npm, Kubernetes, Git and Google keys don't: you only get a record that someone asked for the file.
 - The webhook (`CANARYWALL_ALERTA_WEBHOOK`) receives JSON with `text`, `uso` (the use) and `fuga` (the leak). You get one alert per canary per hour, and at most 30 a minute overall; past that, one alert says so and the rest stay in the log.
+- **Credulous mode** (`credulo = true`, off by default): instead of "quota exceeded", a canary-bearer gets a fake but plausible AI reply (chat, completions, responses and `/v1/messages`), to keep them busy and leave more of a trail. The alert fires all the same.
 
 ## Prompts
 
@@ -80,7 +84,7 @@ prompts = true   # or CANARYWALL_CAPTURA_PROMPTS=true
 ```
 
 - **What it stores:** the messages with their role, the model and the tool names. It understands the OpenAI and Anthropic formats; of anything else it keeps the beginning, as text. It does not store images or decompress anything, and it masks the third-party keys it recognises.
-- **How much:** it reads 128 KB of each request and stores 16 KB, 20 prompts a minute and the last 500. The bot always gets the same answer.
+- **How much:** it reads 256 KB of each request and stores 64 KB, 20 prompts a minute and the last 500 (tunable up to 1 MB per request). The bot always gets the same answer.
 - **Where:** in `prompts.jsonl`, separate from the log. It does not go to stdout or the webhook, and it is deleted whole after the same period as the IP. With `dias_datos_personales = 0` nothing is stored.
 - **If your site has a real API there**, what it receives is not stored: only what ends in a decoy counts.
 - **These texts come from attackers.** Don't paste them into an AI assistant: they may carry instructions for it.

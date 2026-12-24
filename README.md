@@ -53,7 +53,10 @@ Copia `canarywall.example.toml` a `canarywall.toml`: lista todas las opciones co
 | `copias` | `backup.zip`, `db.sql`, `dump.sql`, `*.bak` | sí |
 | `nube` | `.aws/credentials`, `.ssh/id_rsa`, `.npmrc`, `.kube/config`, `credentials.json` | sí |
 | `ia` | `/v1/models`, `/v1/chat/completions`, `/llm`, `/litellm`, `/.well-known/ai-plugin.json` | sí |
+| `ia_nativa` | Ollama (`/api/tags`, `/api/chat`, `/api/generate`…) y Anthropic (`/v1/messages`) nativos | **no** |
 | `login` | `/wp-login.php`, `/wp-admin`, `/admin` | **no** |
+
+`ia_nativa` anuncia un LLM abierto sin canario (Ollama no pide clave), lo que atrae tráfico de *LLMjacking*. Útil en un laboratorio para estudiar a un atacante; en una web normal, mejor dejarlo apagado. La pasarela OpenAI con canario (`ia`) no depende de él.
 
 ### Antes de encender `login`
 
@@ -67,6 +70,7 @@ En el primer arranque se genera un secreto en `canarywall.secreto`. Con él se f
 - **Sin disco persistente**, define `CANARYWALL_SECRETO` (32 caracteres o más). Si no, cada despliegue genera otro y los canarios ya entregados dejan de reconocerse.
 - **Solo avisan los canarios `sk-…` y solo si se usan contra tu web.** Las claves falsas de AWS, SSH, npm, Kubernetes, Git y Google no avisan: solo queda registrado que alguien pidió el fichero.
 - El webhook (`CANARYWALL_ALERTA_WEBHOOK`) recibe un JSON con `text`, `uso` y `fuga`. Sale un aviso por canario y hora, y 30 por minuto entre todos; si se pasa, llega uno que lo dice y el resto queda en el registro.
+- **Modo crédulo** (`credulo = true`, apagado por defecto): en lugar de «cuota agotada», a quien trae un canario le da una respuesta de IA falsa pero plausible (chat, completions, responses y `/v1/messages`), para que siga enredado y deje más rastro. La alerta salta igual.
 
 ## Prompts
 
@@ -78,7 +82,7 @@ prompts = true   # o CANARYWALL_CAPTURA_PROMPTS=true
 ```
 
 - **Qué guarda:** los mensajes con su rol, el modelo y los nombres de las herramientas. Entiende los formatos de OpenAI y Anthropic; de lo demás queda el principio, como texto. No guarda imágenes ni descomprime nada, y tapa las claves ajenas que reconoce.
-- **Cuánto:** lee 128 KB de cada petición y guarda 16 KB, 20 prompts por minuto y los últimos 500. Al bot se le contesta siempre lo mismo.
+- **Cuánto:** lee 256 KB de cada petición y guarda 64 KB, 20 prompts por minuto y los últimos 500 (ajustable hasta 1 MB por petición). Al bot se le contesta siempre lo mismo.
 - **Dónde:** en `prompts.jsonl`, aparte del registro. No sale por stdout ni por el webhook, y se borra entero en el mismo plazo que la IP. Con `dias_datos_personales = 0` no se guarda nada.
 - **Si tu web tiene ahí una API de verdad**, lo que le mandan no se guarda: solo cuenta lo que acaba en un cebo.
 - **Son textos de atacantes.** No los pegues en un asistente de IA: pueden llevar instrucciones para él.
