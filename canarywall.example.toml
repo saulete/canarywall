@@ -1,0 +1,65 @@
+# Plantilla: cópiala a canarywall.toml y cambia lo que necesites.
+# Todo tiene valor por defecto salvo `upstream`; aquí se ven esos valores.
+# Variables que pisan el fichero: CANARYWALL_UPSTREAM, CANARYWALL_SECRETO, CANARYWALL_ALERTA_WEBHOOK,
+# CANARYWALL_SECRETO_ORIGEN, CANARYWALL_DIAS_DATOS (`dias_datos_personales`) y PORT (solo el puerto de `escucha`). CANARYWALL_CONFIG elige otro fichero.
+upstream = "http://127.0.0.1:9000"   # la web real
+escucha = "127.0.0.1:8080"
+panel = "127.0.0.1:8081"             # solo lectura y solo loopback
+secreto = "canarywall.secreto"             # se crea en el primer arranque; no lo subas al repo
+
+# Rutas: "/exacta", "/carpeta/*" o "re:expresión" (tiene que casar la ruta entera).
+[permitidas]
+por_defecto = true   # robots.txt, sitemap.xml, favicon.ico, ACME, security.txt, /health, /_health
+rutas = []           # pasan siempre: sin cebo, sin sondeo y sin límite. P. ej. "/assets/*"
+
+# Un cebo solo sale si la web da 404 o 410 en esa ruta.
+[cebos]
+secretos = true      # .env y variantes, .git/config, config.json, web.config, docker-compose.yml
+copias = true        # backup.zip, db.sql, dump.sql, *.bak
+nube = true          # claves de AWS, SSH, npm, Kubernetes y credentials.json
+ia = true            # pasarela de IA falsa: /v1/models, /v1/chat/completions, /llm, /litellm
+login = false        # formularios falsos. OJO: pueden marcar tu dominio como phishing (README)
+
+# Trampas propias, además del catálogo. La ruta, en minúsculas.
+# [[trampa]]
+# ruta = "/private/*"
+# cebo = "env"       # env, git-config, config-json, web-config, compose, zip, sql, aws, ssh,
+# tarpit = false     # npmrc, kube, credentials-json, pasarela, ai-plugin, wordpress, consola
+
+[sondeo]
+cache_segundos = 300 # cuánto se recuerda que una ruta da 404
+
+[origen]
+# De dónde sale la IP del visitante, por orden: cf-connecting-ip | x-real-ip | x-forwarded-for |
+# conexion. Sin nada delante, pon ["conexion"]. Ejemplo con Cloudflare en ejemplos/.
+# fuentes = ["conexion"]
+xff_saltos = 1       # proxies de confianza que añaden una entrada a X-Forwarded-For
+# Cabecera con la que el proxy de delante demuestra que es él. Su valor (32 caracteres o más) va en
+# CANARYWALL_SECRETO_ORIGEN. Con él, sin la cabecera no vale ninguna otra; sin él, CF-Connecting-IP
+# no se usa nunca.
+cabecera_secreta = "x-origin-auth"
+
+[limite]
+por_minuto = 1200    # peticiones por IP; 0 lo apaga
+cabecera_bot_verificado = ""   # p. ej. "cf-verified-bot"; solo cuenta con la cabecera secreta
+
+[proxy]
+host = "original"    # original | upstream | un valor fijo
+espera_segundos = 60 # sin respuesta de la web: 502
+
+[tarpit]             # gotean las copias y el login
+trozo_bytes = 24
+pausa_ms = 400
+max_segundos = 20    # pasado este tiempo se entrega el resto de golpe
+max_conexiones = 50  # por encima, el cebo se sirve sin gotear
+
+[registro]
+fichero = "eventos.jsonl"
+dias_datos_personales = 14   # después se borran IP, user-agent y query; 0: no se guardan nunca
+
+[alerta]
+# webhook = "https://..."    # mejor en CANARYWALL_ALERTA_WEBHOOK
+cada_minutos = 60    # como mucho un aviso por canario en este plazo
+
+[robots]
+listar_cebos = false # true añade a robots.txt un Disallow por cada cebo, pero delata el muro

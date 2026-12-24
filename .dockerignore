@@ -1,0 +1,8 @@
+target
+.git
+.battuta-tmp
+eventos.jsonl*
+canarywall.secreto
+.env*
+deploy
+canarywall.toml

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>canarywall — panel (en)</title>
+<link rel="stylesheet" href="/panel/panel.css">
+</head>
+<body class="viz-root">
+<div class="wrap">
+
+  <header class="top">
+    <div class="brand">canarywall<span class="tag">monitoring panel · read-only</span></div>
+    <div class="updated"><span id="actualizado">Loading…</span> · <a href="/panel" lang="es" hreflang="es">Español</a></div>
+  </header>
+
+  <div class="banner calm" id="aviso" hidden>
+    <div class="ico"></div>
+    <div><div class="ttl"></div><div class="sub"></div></div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="n" id="toques">–</div><div class="l">Trap hits</div>
+      <div class="desc">Requests to routes no real visitor asks for (e.g. <span class="mono">/.env</span>). Each one got a decoy.</div></div>
+    <div class="kpi"><div class="n" id="entregados">–</div><div class="l">Canaries served</div>
+      <div class="desc">Times the wall served a fake key inside a decoy, waiting for someone to bite.</div></div>
+    <div class="kpi"><div class="n" id="usos">–</div><div class="l">Canaries used</div>
+      <div class="desc">Times someone tried to use one of those fake keys. This is what fires the alert.</div></div>
+    <div class="kpi"><div class="n" id="ips-distintas">–</div><div class="l">Distinct IPs</div>
+      <div class="desc">Different addresses that touched a trap in the period.</div></div>
+  </div>
+
+  <div class="card chart-card">
+    <h3>Hits per hour <span class="hint">· last 24 h</span></h3>
+    <div class="chart-wrap"><svg id="chart" role="img" aria-label="Trap hits per hour over the last 24 hours"></svg></div>
+    <div class="chart-sub" id="pico"></div>
+  </div>
+
+  <div class="card">
+    <h3>What the wall returned <span class="hint">· click a decoy to see the response the bot gets</span></h3>
+    <div class="decoys" id="decoys"></div>
+  </div>
+
+  <div class="cols">
+    <div class="card"><h3>Most-hit traps</h3><div class="tabla" id="trampas"></div></div>
+    <div class="card"><h3>Most frequent IPs</h3><div class="tabla" id="ips"></div></div>
+  </div>
+
+  <div class="card" id="tarjeta-usados"><h3>Canaries used</h3><div class="tabla" id="usados"></div></div>
+
+  <div class="card"><h3>Latest hits</h3><div class="tabla" id="ultimos"></div></div>
+
+  <p class="foot">The canary is a 51-character <span class="mono">sk-</span> key, signed with a secret so the wall recognises its own without storing a list. Each visitor always sees the same one for 24 hours. <b>Only the <span class="mono">sk-…</span> key fires the alert</b>, and only when used against one of the wall's decoys; the rest (DB, SMTP, AWS…) are for show. The wall itself generates the responses on this page when you open them, with a sample canary; looking at them doesn't count as a hit. What bots send is not stored.</p>
+</div>
+
+<div class="tip" id="tip"></div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-bg" data-close></div>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="m-title" tabindex="-1">
+    <div class="modal-head"><span class="mt" id="m-title"></span><button class="x" data-close aria-label="Close">×</button></div>
+    <div class="modal-meta"><span class="kind" id="m-kind"></span><span id="m-ctx"></span></div>
+    <div class="explain" id="m-explain"></div>
+    <div class="modal-tools" id="m-tools"></div>
+    <pre class="resp" id="m-body"></pre>
+    <iframe class="render" id="m-frame" title="Rendered response" sandbox hidden></iframe>
+    <div class="modal-note" id="m-note"></div>
+  </div>
+</div>
+
+<script src="/panel/panel.js"></script>
+</body>
+</html>

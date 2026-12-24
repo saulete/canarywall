@@ -1,0 +1,11 @@
+.DS_Store
+node_modules/
+.env*
+!.env.example
+
+/target
+eventos.jsonl
+.battuta-tmp/
+canarywall.secreto
+/canarywall.toml
+/deploy/

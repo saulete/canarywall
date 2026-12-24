@@ -1,0 +1,122 @@
+# canarywall
+
+[Español](README.md) · **English**
+
+A lightweight reverse proxy in Rust that sits in front of a website. Normal traffic goes straight through. On paths that only a scanner asks for (`/.env`, `/.git/config`, `/backup.zip`...) it answers with a believable decoy, logs the hit and, if anyone uses the fake key they took, alerts you.
+
+Config keys, comments and log fields are in Spanish for now.
+
+> It is one more layer of defence: it does not replace a WAF or a properly locked-down site.
+
+## How it decides
+
+For each request, in this order:
+
+1. **Allowed path:** always goes through, with no decoy, probe or rate limit.
+2. **Decoy path:** the request goes to your site first. If it answers 404 or 410, the visitor gets the decoy. If it answers anything else, the visitor gets that answer. This is why you don't have to tell it which paths your site uses.
+3. **Everything else:** plain streaming proxy.
+
+A 404 is remembered for 5 minutes, to avoid asking every time. A path that has answered anything else gets no decoy for 24 hours. Requests with a cookie or a key are always checked against the site.
+
+## Try it
+
+You need [Rust](https://rustup.rs). The demo also uses Python 3 and `curl`.
+
+```bash
+./demo/demo.sh             # starts a toy site and runs the checks
+./demo/demo.sh --abierto   # and leaves it running so you can open it in a browser
+```
+
+With your own site, locally:
+
+```bash
+cargo build --release
+CANARYWALL_UPSTREAM=http://127.0.0.1:3000 ./target/release/canarywall
+```
+
+The site is at `http://127.0.0.1:8080` and the read-only panel at `http://127.0.0.1:8081/panel`.
+
+With Docker, `ejemplos/cloudflare.toml` is baked in as the config; `--build-arg CANARYWALL_TOML=path` picks another one:
+
+```bash
+docker build -t canarywall .
+docker run -p 8080:8080 -e CANARYWALL_UPSTREAM=http://host.docker.internal:3000 canarywall
+```
+
+Tests: `cargo test`.
+
+## Configure it
+
+Copy `canarywall.example.toml` to `canarywall.toml`: it lists every option with its default. `ejemplos/cloudflare.toml` covers a setup with Cloudflare and a hosting platform in front.
+
+| Family | Paths | On by default |
+|---|---|---|
+| `secretos` (secrets) | `.env` and variants, `.git/HEAD`, `.git/config`, `config.json`, `web.config`, `docker-compose.yml` | yes |
+| `copias` (backups) | `backup.zip`, `db.sql`, `dump.sql`, `*.bak` | yes |
+| `nube` (cloud) | `.aws/credentials`, `.ssh/id_rsa`, `.npmrc`, `.kube/config`, `credentials.json` | yes |
+| `ia` (AI) | `/v1/models`, `/v1/chat/completions`, `/llm`, `/litellm`, `/.well-known/ai-plugin.json` | yes |
+| `login` | `/wp-login.php`, `/wp-admin`, `/admin` | **no** |
+
+### Before you turn on `login`
+
+Those decoys show a password form on your domain. **An anti-phishing crawler or a browser may flag your whole site as dangerous.** canarywall does not store what is typed, but nobody can tell that from the outside.
+
+## Canaries
+
+On first start it generates a secret in `canarywall.secreto`. It uses that secret to sign `sk-…` keys that open nothing. Each visitor gets their own and finds the same one in every decoy for 24 hours, as on a real site; if their IP can't be trusted, each hit carries a different one. The decoy says the key is for `/llm/v1`, a fake gateway served by canarywall itself. Anyone who uses it there gets a "quota exceeded" error and triggers the alert, which includes the hit where the key was taken.
+
+- **Don't commit `canarywall.secreto`:** anyone who has it can tell your canaries apart.
+- **Without a persistent disk**, set `CANARYWALL_SECRETO` (32 characters or more). Otherwise each deploy generates a new one, and canaries already handed out are no longer recognised.
+- **Only the `sk-…` canaries alert, and only when used against your site.** The fake AWS, SSH, npm, Kubernetes, Git and Google keys don't: you only get a record that someone asked for the file.
+- The webhook (`CANARYWALL_ALERTA_WEBHOOK`) receives JSON with `text`, `uso` (the use) and `fuga` (the leak).
+
+## Behind Cloudflare
+
+`CF-Connecting-IP` carries the visitor's IP, but anyone who reaches your server without going through Cloudflare can write it. So canarywall only believes it when the request carries a secret header added by your Cloudflare zone:
+
+1. Generate a secret with `openssl rand -hex 32` and set it as `CANARYWALL_SECRETO_ORIGEN`.
+2. In Cloudflare, create a *Request Header Transform Rule* for all requests: *Set static*, header `x-origin-auth`, with that value. It is available on every plan.
+3. Remove any public domain that reaches canarywall without going through Cloudflare and, if your platform allows it, block whatever arrives without the header.
+
+Without the secret, `CF-Connecting-IP` is never used. With it, no header is believed from a request that lacks it: the connection's IP is used, and the event carries `ip_verificada: false`. The secret never reaches your site or the log.
+
+Cloudflare's IP ranges are deliberately not checked. With a platform in between, the connection always comes from the platform; and those IPs are shared by all Cloudflare customers, so they don't prove that a request came from your zone.
+
+The `cf-verified-bot` flag (Enterprise plans with Bot Management) also requires the secret.
+
+## robots.txt
+
+Your `robots.txt` goes through unchanged. To list the decoys in it as well, turn this on:
+
+```toml
+[robots]
+listar_cebos = true
+```
+
+It adds one `Disallow` per decoy that is a 404 on your site, never a path that exists. Honest bots then avoid the decoys, and whoever requests them gives themselves away. It is off by default because, with the code being public, that list reveals that canarywall is running, and honest bots rarely ask for those paths anyway.
+
+## Panel
+
+Read-only: hits per hour, traps, IPs, used canaries, and each decoy's response, which canarywall itself generates when you open it and which does not count as a hit. The English version is at `/panel/en`. It only listens on loopback, so it never reaches the internet. To see it on a server, open an SSH tunnel and go to `http://127.0.0.1:8081/panel`:
+
+```bash
+ssh -N -L 8081:127.0.0.1:8081 user@server
+```
+
+## Good to know
+
+- **The visitor's IP depends on what sits in front.** Set `[origen]` accordingly. Behind Cloudflare you also need a secret: see [Behind Cloudflare](#behind-cloudflare).
+- **The per-IP rate limit is a rough guide, not a defence.** When in doubt it lets requests through. Without `CANARYWALL_SECRETO_ORIGEN`, anyone can dodge it by sending a junk `X-Forwarded-For` header, unless you declare `fuentes = ["conexion"]`. And with more than 50,000 active IPs at once, new ones are not counted. To stop a real attack, use the rate limiting in Cloudflare or your platform.
+- **Personal data:** the log keeps IPs and user agents for 14 days (`dias_datos_personales`). That does not cover stdout, which your platform keeps, or what goes to the webhook. With 0 (or `CANARYWALL_DIAS_DATOS=0`) they are not stored anywhere. To give each visitor the same key again, their IP is also remembered in memory; with 0, it isn't. Check that your site's privacy policy covers this.
+- **If your site has an API under `/v1` or `/llm`**, add it to the allowed paths or turn off `ia`. The probe already respects it, but if the first answer canarywall sees is a 404, it would serve a decoy for up to 5 minutes.
+- **A new page whose path matches a decoy** can take 5 minutes to show up.
+- **If your site answers 200 to everything** (some SPAs do), you will get no decoys.
+- **If your server already blocks those paths** with a 403, or answers 405 to POST requests (common on file servers), there is no decoy or log entry there: only 404 and 410 count.
+- **canarywall is a single point of failure.** If the site behind it goes down, it returns a quick 502. If it can't write to disk, it carries on and logs to stdout. But if canarywall itself stops, so does the site: have your platform restart it automatically.
+- **Not supported:** WebSockets, inbound TLS and log rotation.
+
+## License
+
+**MIT OR Apache-2.0**: licensed under either the [MIT license](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.
+
+Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in the work, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

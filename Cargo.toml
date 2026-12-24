@@ -1,0 +1,24 @@
+[package]
+name = "canarywall"
+version = "0.0.1"
+edition = "2021"
+description = "Reverse proxy that serves believable decoys to scanners and alerts when a planted key is used"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/saulete/canarywall"
+publish = false
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "sync", "signal"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls"] }
+futures-util = "0.3"
+percent-encoding = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+toml = "0.8"
+regex = "1"
+hmac = "0.12"
+sha2 = "0.10"
+rand = "0.9"
+chrono = "0.4"
+base64 = "0.22"

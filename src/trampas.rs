@@ -1,0 +1,400 @@
+//! Rutas-trampa: cuándo toca servir un cebo y cómo.
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use axum::{
+    body::{Body, Bytes},
+    extract::Request,
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+    response::Response,
+};
+use futures_util::stream;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+use crate::{
+    alerta::Alerta,
+    canario::{Entregas, Secreto},
+    cerrojo::Coge,
+    catalogo::{Cebo, Contexto, Familias, Respuesta},
+    origen::{junta, Origen},
+    patrones::{normaliza, Patron},
+    registro::{Evento, Registro},
+};
+
+/// Una ruta que ha contestado algo distinto de 404 no lleva cebo en este tiempo, aunque luego
+/// dé algún 404: es una ruta real (una API que no encuentra un elemento, una página con sesión).
+const VIVA: Duration = Duration::from_secs(24 * 3600);
+const MAX_CACHE: usize = 10_000;
+
+/// Trampa añadida en la config, aparte del catálogo.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Extra {
+    ruta: String,
+    cebo: Cebo,
+    #[serde(default)]
+    tarpit: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sondeo {
+    /// Cuánto se recuerda que una ruta da 404. Una página nueva puede tardar esto en verse
+    /// si su ruta coincide con un cebo.
+    cache_segundos: u64,
+}
+
+impl Default for Sondeo {
+    fn default() -> Self {
+        Self { cache_segundos: 300 }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Tarpit {
+    trozo_bytes: usize,
+    pausa_ms: u64,
+    max_segundos: u64,
+    max_conexiones: usize,
+}
+
+impl Default for Tarpit {
+    fn default() -> Self {
+        Self { trozo_bytes: 24, pausa_ms: 400, max_segundos: 20, max_conexiones: 50 }
+    }
+}
+
+struct Trampa {
+    nombre: String,
+    patron: Patron,
+    cebo: Cebo,
+    tarpit: bool,
+}
+
+/// Lo que hace falta de la petición una vez reenviada.
+pub struct Visita {
+    metodo: Method,
+    uri: String,
+    ruta: String,
+    cab: HeaderMap,
+    clave: Option<String>,
+    pub trae_canario: bool,
+}
+
+impl Visita {
+    /// Con cookie o clave, un 404 puede ser solo de ese visitante: ni usa la caché ni la llena.
+    fn es_anonima(&self) -> bool {
+        self.clave.is_none()
+            && !self.cab.contains_key(header::COOKIE)
+            && !self.cab.contains_key(header::AUTHORIZATION)
+    }
+
+    fn en_cache(&self) -> String {
+        let host = self.cab.get(header::HOST).map(|h| h.as_bytes()).unwrap_or_default();
+        format!("{} {} {}", self.metodo, String::from_utf8_lossy(host).to_lowercase(), self.ruta)
+    }
+}
+
+pub struct Trampas {
+    lista: Vec<Trampa>,
+    sondeo: Sondeo,
+    /// Ruta -> (cuándo, si daba 404).
+    vistas: Mutex<HashMap<String, (Instant, bool)>>,
+    tarpit: Tarpit,
+    plazas: Arc<Semaphore>,
+    secreto: Secreto,
+    entregas: Entregas,
+    /// Ruta de la pasarela falsa a la que apuntan los canarios.
+    pasarela: Option<&'static str>,
+    registro: Arc<Registro>,
+    alerta: Arc<Alerta>,
+}
+
+impl Trampas {
+    pub fn new(
+        familias: &Familias,
+        extras: Vec<Extra>,
+        sondeo: Sondeo,
+        tarpit: Tarpit,
+        secreto: Secreto,
+        registro: Arc<Registro>,
+        alerta: Alerta,
+    ) -> Result<Self, String> {
+        let extras = extras.into_iter().map(|e| (e.ruta, e.cebo, e.tarpit));
+        let catalogo = familias.trampas().into_iter().map(|(r, c, t)| (r.to_string(), c, t));
+        let lista = extras
+            .chain(catalogo)
+            .map(|(nombre, cebo, tarpit)| {
+                let patron = match Patron::new(&nombre)? {
+                    Patron::Exacto(r) => Patron::Exacto(normaliza(&r)),
+                    Patron::Carpeta(r) => Patron::Carpeta(normaliza(&r) + "/"),
+                    re => re,
+                };
+                Ok(Trampa { nombre, patron, cebo, tarpit })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(Self {
+            lista,
+            sondeo,
+            vistas: Mutex::default(),
+            plazas: Arc::new(Semaphore::new(tarpit.max_conexiones)),
+            tarpit,
+            secreto,
+            entregas: Entregas::default(),
+            pasarela: None,
+            registro,
+            alerta: Arc::new(alerta),
+        })
+    }
+
+    /// Elige a dónde apuntan los canarios: una ruta que el muro atienda de verdad.
+    pub fn con_pasarela(mut self, permitida: impl Fn(&str) -> bool) -> Self {
+        self.pasarela = ["/llm/v1", "/litellm/v1", "/v1"].into_iter().find(|p| {
+            let ruta = format!("{p}/chat/completions");
+            let trampa = self.lista.iter().find(|t| t.patron.casa(&ruta));
+            trampa.is_some_and(|t| t.cebo == Cebo::Pasarela) && !permitida(&ruta)
+        });
+        self
+    }
+
+    /// Rutas exactas, para robots.txt.
+    pub fn exactas(&self) -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        for t in &self.lista {
+            if let Patron::Exacto(r) = &t.patron {
+                if !v.contains(r) {
+                    v.push(r.clone());
+                }
+            }
+        }
+        v
+    }
+
+    #[cfg(test)]
+    pub fn nombres(&self) -> impl Iterator<Item = &str> {
+        self.lista.iter().map(|t| t.nombre.as_str())
+    }
+
+    /// Posición de la trampa que casa con la ruta, si hay alguna.
+    pub fn busca(&self, ruta: &str) -> Option<usize> {
+        let ruta = normaliza(ruta);
+        self.lista.iter().position(|t| t.patron.casa(&ruta))
+    }
+
+    pub fn visita(&self, url: &reqwest::Url, req: &Request) -> Visita {
+        let clave = clave_presentada(req.headers());
+        Visita {
+            metodo: req.method().clone(),
+            uri: req.uri().to_string(),
+            ruta: url.path().to_string(),
+            cab: req.headers().clone(),
+            trae_canario: clave.as_ref().is_some_and(|c| self.secreto.es_canario(c)),
+            clave,
+        }
+    }
+
+    /// Ya se sabe que da 404: no hace falta molestar al upstream.
+    pub fn consta_que_falta(&self, v: &Visita) -> bool {
+        v.es_anonima() && self.recuerda(&v.en_cache()) == Some(true)
+    }
+
+    /// Lo que ha contestado el upstream decide: solo hay cebo donde no hay nada.
+    pub fn toca_cebo(&self, v: &Visita, estado: StatusCode) -> bool {
+        let clave = v.en_cache();
+        let falta = matches!(estado, StatusCode::NOT_FOUND | StatusCode::GONE);
+        if estado.is_server_error() || (falta && self.recuerda(&clave) == Some(false)) {
+            return false;
+        }
+        if !falta || v.es_anonima() {
+            let mut vistas = self.vistas.coge();
+            if vistas.len() >= MAX_CACHE {
+                vistas.clear();
+            }
+            vistas.insert(clave, (Instant::now(), falta));
+        }
+        falta
+    }
+
+    fn recuerda(&self, clave: &str) -> Option<bool> {
+        let vistas = self.vistas.coge();
+        let &(cuando, falta) = vistas.get(clave)?;
+        let dura = if falta { Duration::from_secs(self.sondeo.cache_segundos) } else { VIVA };
+        (cuando.elapsed() < dura).then_some(falta)
+    }
+
+    pub fn responde(&self, trampa: usize, v: &Visita, origen: &Origen) -> Response {
+        let t = &self.lista[trampa];
+        let canario = t.cebo.lleva_canario().then(|| {
+            let ip = (!origen.dudosa && self.registro.guarda_ips()).then_some(origen.ip);
+            self.entregas.para(&self.secreto, ip, Instant::now())
+        });
+        let mut r = self.prepara(t.cebo, v, canario.as_deref().unwrap_or_default());
+
+        let texto = |n: &str| junta(&v.cab, n).map(|v| recorta(&v));
+        let mut evento = Evento {
+            hora: chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false),
+            ip: origen.ip.to_string(),
+            ip_fuente: origen.fuente,
+            ip_verificada: origen.verificada,
+            ip_conexion: origen.conexion.to_string(),
+            cf_connecting_ip: texto("cf-connecting-ip"),
+            x_real_ip: texto("x-real-ip"),
+            x_forwarded_for: texto("x-forwarded-for"),
+            metodo: v.metodo.to_string(),
+            host: texto("host").unwrap_or_default(),
+            x_forwarded_host: texto("x-forwarded-host"),
+            ruta: recorta(&v.uri),
+            user_agent: texto("user-agent").unwrap_or_default(),
+            trampa: t.nombre.clone(),
+            // Con HEAD no viaja el cuerpo: nadie se ha llevado la clave.
+            canario: canario.filter(|_| v.metodo != Method::HEAD && !r.cuerpo.is_empty()),
+            clave_presentada: v
+                .clave
+                .as_ref()
+                .map(|c| if v.trae_canario { c.clone() } else { enmascara(c) }),
+            canario_usado: v.trae_canario,
+        };
+        self.registro.apunta(&mut evento);
+        if evento.canario_usado {
+            self.alerta.clone().canario_usado(evento, self.registro.clone());
+        }
+
+        let largo = r.cuerpo.len();
+        let plaza = t
+            .tarpit
+            .then(|| self.plazas.clone().try_acquire_owned().ok())
+            .flatten();
+        let cuerpo = match plaza {
+            Some(p) => self.gotea(r.cuerpo.into(), p),
+            None => Body::from(r.cuerpo),
+        };
+        if !r.tipo.is_empty() {
+            r.cabeceras.push(("content-type", r.tipo.into()));
+        }
+        if r.estado != StatusCode::NOT_MODIFIED {
+            r.cabeceras.push(("content-length", largo.to_string()));
+        }
+        let mut resp = Response::new(cuerpo);
+        *resp.status_mut() = r.estado;
+        for (n, v) in r.cabeceras {
+            if let Ok(v) = HeaderValue::from_str(&v) {
+                resp.headers_mut().insert(n, v);
+            }
+        }
+        resp
+    }
+
+    fn prepara(&self, cebo: Cebo, v: &Visita, canario: &str) -> Respuesta {
+        let base = base_publica(&v.cab);
+        let api = match self.pasarela {
+            Some(p) => format!("{base}{p}"),
+            None => "https://llm.internal/v1".into(),
+        };
+        cebo.responde(&Contexto {
+            secreto: &self.secreto,
+            canario,
+            base: &base,
+            api: &api,
+            ruta: &normaliza(&v.ruta),
+            es_envio: v.metodo == Method::POST,
+            clave: v.clave.as_deref(),
+            cab: &v.cab,
+            trae_canario: v.trae_canario,
+        })
+    }
+
+    /// Lo que recibiría un bot, para el panel: ni se registra ni avisa, y el canario no es de nadie.
+    /// Sin trampa activa, el acceso de WordPress, que viene apagado.
+    pub fn muestra(
+        &self,
+        trampa: Option<usize>,
+        metodo: &str,
+        ruta: &str,
+        host: &str,
+        con_canario: bool,
+    ) -> (Respuesta, Option<Value>) {
+        let t = trampa.map(|i| &self.lista[i]);
+        let (cebo, gotea) = t.map_or((Cebo::Wordpress, true), |t| (t.cebo, t.tarpit));
+        let canario = self.secreto.nuevo_canario();
+        let mut cab = HeaderMap::new();
+        if let Ok(h) = HeaderValue::from_str(host) {
+            cab.insert(header::HOST, h);
+        }
+        cab.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        let v = Visita {
+            metodo: metodo.parse().unwrap_or_default(),
+            uri: ruta.into(),
+            ruta: ruta.into(),
+            cab,
+            clave: con_canario.then(|| canario.clone()),
+            trae_canario: con_canario,
+        };
+        let c = &self.tarpit;
+        let goteo = json!({ "trozo": c.trozo_bytes.max(1), "pausa_ms": c.pausa_ms, "max_segundos": c.max_segundos });
+        (self.prepara(cebo, &v, &canario), gotea.then_some(goteo))
+    }
+
+    /// Suelta el cuerpo a trocitos; la plaza se libera al acabar o si el cliente se va.
+    fn gotea(&self, cuerpo: Bytes, plaza: OwnedSemaphorePermit) -> Body {
+        let trozo = self.tarpit.trozo_bytes.max(1);
+        let pausa = Duration::from_millis(self.tarpit.pausa_ms);
+        let fin = Instant::now() + Duration::from_secs(self.tarpit.max_segundos);
+        Body::from_stream(stream::unfold(
+            (cuerpo, plaza),
+            move |(mut resto, plaza)| async move {
+                if resto.is_empty() {
+                    return None;
+                }
+                tokio::time::sleep(pausa).await;
+                let n = if Instant::now() >= fin { resto.len() } else { trozo.min(resto.len()) };
+                let sale = resto.split_to(n);
+                Some((Ok::<_, std::io::Error>(sale), (resto, plaza)))
+            },
+        ))
+    }
+}
+
+/// La web tal como la pidió el visitante, para que el cebo lo lleve a la pasarela falsa.
+fn base_publica(cab: &HeaderMap) -> String {
+    let host = cab
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .filter(|h| h.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)))
+        .unwrap_or("app.internal");
+    let https = junta(cab, "x-forwarded-proto").is_some_and(|p| p.starts_with("https"));
+    format!("{}://{host}", if https { "https" } else { "http" })
+}
+
+fn recorta(s: &str) -> String {
+    s.chars().take(512).collect()
+}
+
+/// Las tres cabeceras habituales para mandar una clave de API.
+fn clave_presentada(cab: &HeaderMap) -> Option<String> {
+    let valor = |n: &str| cab.get(n)?.to_str().ok().map(str::trim);
+    let bearer = valor("authorization").and_then(|v| {
+        let (tipo, clave) = v.split_once(' ')?;
+        tipo.eq_ignore_ascii_case("bearer").then(|| clave.trim())
+    });
+    bearer
+        .or_else(|| valor("x-api-key"))
+        .or_else(|| valor("api-key"))
+        .filter(|c| !c.is_empty())
+        .map(String::from)
+}
+
+/// Puede ser la clave real de un tercero: no se guarda entera.
+fn enmascara(clave: &str) -> String {
+    let n = clave.chars().count();
+    if n < 16 {
+        return "…".into();
+    }
+    let fin: String = clave.chars().skip(n - 4).collect();
+    format!("{}…{fin}", clave.chars().take(3).collect::<String>())
+}
