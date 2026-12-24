@@ -7,15 +7,21 @@
 <link rel="stylesheet" href="/panel/panel.css">
 </head>
 <body class="viz-root">
-<div class="wrap">
+<main class="wrap" id="todo">
 
   <header class="top">
-    <div class="brand">canarywall<span class="tag">panel de vigilancia · solo lectura</span></div>
-    <div class="updated"><span id="actualizado">Cargando…</span> · <a href="/panel/en" lang="en" hreflang="en">English</a></div>
+    <h1 class="brand">canarywall<span class="tag">panel de vigilancia · solo lectura</span></h1>
+    <div class="ctrls">
+      <div class="sizer" role="group" aria-label="Tamaño del texto">Texto:
+        <button id="sz-a" aria-pressed="true" aria-label="A: Texto normal">A</button>
+        <button id="sz-ap" aria-pressed="false" aria-label="A+: Texto más grande" style="font-size:17px">A+</button>
+      </div>
+      <div class="updated"><span id="actualizado">Cargando…</span> · <a href="/panel/en" lang="en" hreflang="en">English</a></div>
+    </div>
   </header>
 
   <div class="banner calm" id="aviso" hidden>
-    <div class="ico"></div>
+    <div class="ico" aria-hidden="true"></div>
     <div><div class="ttl"></div><div class="sub"></div></div>
   </div>
 
@@ -31,38 +37,45 @@
   </div>
 
   <div class="card chart-card">
-    <h3>Toques por hora <span class="hint">· últimas 24 h</span></h3>
+    <h2>Toques por hora <span class="hint">· últimas 24 h</span></h2>
     <div class="chart-wrap"><svg id="chart" role="img" aria-label="Toques de trampa por hora en las últimas 24 horas"></svg></div>
     <div class="chart-sub" id="pico"></div>
+    <table class="solo-lector"><caption>Toques por hora</caption><thead><tr><th scope="col">Hora</th><th scope="col">Toques</th></tr></thead><tbody id="horas"></tbody></table>
   </div>
 
   <div class="card">
-    <h3>Qué le devolvió el muro <span class="hint">· pulsa un cebo para ver la respuesta que recibe el bot</span></h3>
-    <div class="decoys" id="decoys"></div>
+    <h2>Qué le devolvió el muro <span class="hint">· pulsa un cebo para ver la respuesta que recibe el bot</span></h2>
+    <div class="rows decoys" id="decoys"></div>
   </div>
 
   <div class="cols">
-    <div class="card"><h3>Trampas más tocadas</h3><div class="tabla" id="trampas"></div></div>
-    <div class="card"><h3>IPs más repetidas</h3><div class="tabla" id="ips"></div></div>
+    <div class="card"><h2>Trampas más tocadas</h2><div class="tabla" id="trampas"></div></div>
+    <div class="card"><h2>IPs más repetidas</h2><div class="tabla" id="ips"></div></div>
   </div>
 
-  <div class="card" id="tarjeta-usados"><h3>Canarios usados</h3><div class="tabla" id="usados"></div></div>
+  <div class="card" id="tarjeta-usados"><h2 id="t-usados">Canarios usados</h2><div class="tabla" id="usados" role="region" tabindex="0" aria-labelledby="t-usados"></div></div>
 
-  <div class="card"><h3>Últimos toques</h3><div class="tabla" id="ultimos"></div></div>
+  <div class="card">
+    <h2 id="t-toques">Últimos toques <span class="hint">· pulsa una fila para ver qué le devolvió el muro a ese bot</span></h2>
+    <div class="listhead" aria-hidden="true"><span class="time">Hora</span><span class="ip">IP</span><span class="conn">Conexión</span><span class="method">Mét.</span><span class="route">Ruta</span><span class="ua">Navegador</span><span class="fin">Estado</span></div>
+    <div class="rows" id="ultimos" role="group" aria-labelledby="t-toques"></div>
+    <div class="more"><span class="count" id="cuantos" role="status"></span><button id="mas" hidden>Ver más</button></div>
+  </div>
 
   <p class="foot">El canario es una clave <span class="mono">sk-</span> de 51 caracteres, firmada con un secreto para que el muro reconozca las suyas sin guardar una lista. Cada visitante ve siempre la misma durante 24 horas. <b>Solo la clave <span class="mono">sk-…</span> dispara la alerta</b>, y solo si se usa contra un cebo del muro; las demás (BD, SMTP, AWS…) son de adorno. Las respuestas de esta página las genera el propio muro al abrirlas, con un canario de muestra; mirarlas no cuenta como toque. No se guarda lo que envían los bots.</p>
-</div>
+</main>
 
 <div class="tip" id="tip"></div>
 
 <div class="modal" id="modal" hidden>
   <div class="modal-bg" data-close></div>
   <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="m-title" tabindex="-1">
-    <div class="modal-head"><span class="mt" id="m-title"></span><button class="x" data-close aria-label="Cerrar">×</button></div>
-    <div class="modal-meta"><span class="kind" id="m-kind"></span><span id="m-ctx"></span></div>
+    <div class="modal-head"><span class="mt" id="m-title" role="heading" aria-level="2"></span><button class="x" data-close aria-label="Cerrar">×</button></div>
+    <div class="modal-meta"><span class="kind" id="m-kind"></span><span id="m-ctx" role="status"></span></div>
+    <div class="visita" id="m-visita" hidden></div>
     <div class="explain" id="m-explain"></div>
     <div class="modal-tools" id="m-tools"></div>
-    <pre class="resp" id="m-body"></pre>
+    <pre class="resp" id="m-body" tabindex="0" role="region" aria-label="Cuerpo de la respuesta"></pre>
     <iframe class="render" id="m-frame" title="Respuesta renderizada" sandbox hidden></iframe>
     <div class="modal-note" id="m-note"></div>
   </div>

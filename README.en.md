@@ -97,7 +97,7 @@ It adds one `Disallow` per decoy that is a 404 on your site, never a path that e
 
 ## Panel
 
-Read-only: hits per hour, traps, IPs, used canaries, and each decoy's response, which canarywall itself generates when you open it and which does not count as a hit. The English version is at `/panel/en`. It only listens on loopback, so it never reaches the internet. To see it on a server, open an SSH tunnel and go to `http://127.0.0.1:8081/panel`:
+Read-only: hits per hour, traps, IPs, used canaries, and each decoy's response, which canarywall itself generates when you open it and which does not count as a hit. The latest hits are listed 50 at a time, up to the most recent 10,000, and each one opens what that bot received, with its key. The English version is at `/panel/en`. It only listens on loopback, so it never reaches the internet. To see it on a server, open an SSH tunnel and go to `http://127.0.0.1:8081/panel`:
 
 ```bash
 ssh -N -L 8081:127.0.0.1:8081 user@server
@@ -113,7 +113,7 @@ ssh -N -L 8081:127.0.0.1:8081 user@server
 - **If your site answers 200 to everything** (some SPAs do), you will get no decoys.
 - **If your server already blocks those paths** with a 403, or answers 405 to POST requests (common on file servers), there is no decoy or log entry there: only 404 and 410 count.
 - **canarywall is a single point of failure.** If the site behind it goes down, it returns a quick 502. If it can't write to disk, it carries on and logs to stdout. But if canarywall itself stops, so does the site: have your platform restart it automatically.
-- **Not supported:** WebSockets, inbound TLS and log rotation.
+- **Not supported:** WebSockets, inbound TLS and log rotation: it is a single file that keeps the last 100,000 hits (`max_eventos`) and drops the oldest.
 
 ## License
 

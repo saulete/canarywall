@@ -7,15 +7,21 @@
 <link rel="stylesheet" href="/panel/panel.css">
 </head>
 <body class="viz-root">
-<div class="wrap">
+<main class="wrap" id="todo">
 
   <header class="top">
-    <div class="brand">canarywall<span class="tag">monitoring panel · read-only</span></div>
-    <div class="updated"><span id="actualizado">Loading…</span> · <a href="/panel" lang="es" hreflang="es">Español</a></div>
+    <h1 class="brand">canarywall<span class="tag">monitoring panel · read-only</span></h1>
+    <div class="ctrls">
+      <div class="sizer" role="group" aria-label="Text size">Text:
+        <button id="sz-a" aria-pressed="true" aria-label="A: Normal text">A</button>
+        <button id="sz-ap" aria-pressed="false" aria-label="A+: Larger text" style="font-size:17px">A+</button>
+      </div>
+      <div class="updated"><span id="actualizado">Loading…</span> · <a href="/panel" lang="es" hreflang="es">Español</a></div>
+    </div>
   </header>
 
   <div class="banner calm" id="aviso" hidden>
-    <div class="ico"></div>
+    <div class="ico" aria-hidden="true"></div>
     <div><div class="ttl"></div><div class="sub"></div></div>
   </div>
 
@@ -31,38 +37,45 @@
   </div>
 
   <div class="card chart-card">
-    <h3>Hits per hour <span class="hint">· last 24 h</span></h3>
+    <h2>Hits per hour <span class="hint">· last 24 h</span></h2>
     <div class="chart-wrap"><svg id="chart" role="img" aria-label="Trap hits per hour over the last 24 hours"></svg></div>
     <div class="chart-sub" id="pico"></div>
+    <table class="solo-lector"><caption>Hits per hour</caption><thead><tr><th scope="col">Time</th><th scope="col">Hits</th></tr></thead><tbody id="horas"></tbody></table>
   </div>
 
   <div class="card">
-    <h3>What the wall returned <span class="hint">· click a decoy to see the response the bot gets</span></h3>
-    <div class="decoys" id="decoys"></div>
+    <h2>What the wall returned <span class="hint">· click a decoy to see the response the bot gets</span></h2>
+    <div class="rows decoys" id="decoys"></div>
   </div>
 
   <div class="cols">
-    <div class="card"><h3>Most-hit traps</h3><div class="tabla" id="trampas"></div></div>
-    <div class="card"><h3>Most frequent IPs</h3><div class="tabla" id="ips"></div></div>
+    <div class="card"><h2>Most-hit traps</h2><div class="tabla" id="trampas"></div></div>
+    <div class="card"><h2>Most frequent IPs</h2><div class="tabla" id="ips"></div></div>
   </div>
 
-  <div class="card" id="tarjeta-usados"><h3>Canaries used</h3><div class="tabla" id="usados"></div></div>
+  <div class="card" id="tarjeta-usados"><h2 id="t-usados">Canaries used</h2><div class="tabla" id="usados" role="region" tabindex="0" aria-labelledby="t-usados"></div></div>
 
-  <div class="card"><h3>Latest hits</h3><div class="tabla" id="ultimos"></div></div>
+  <div class="card">
+    <h2 id="t-toques">Latest hits <span class="hint">· click a row to see what the wall returned to that bot</span></h2>
+    <div class="listhead" aria-hidden="true"><span class="time">Time</span><span class="ip">IP</span><span class="conn">Connection</span><span class="method">Meth.</span><span class="route">Route</span><span class="ua">User agent</span><span class="fin">Status</span></div>
+    <div class="rows" id="ultimos" role="group" aria-labelledby="t-toques"></div>
+    <div class="more"><span class="count" id="cuantos" role="status"></span><button id="mas" hidden>Show more</button></div>
+  </div>
 
   <p class="foot">The canary is a 51-character <span class="mono">sk-</span> key, signed with a secret so the wall recognises its own without storing a list. Each visitor always sees the same one for 24 hours. <b>Only the <span class="mono">sk-…</span> key fires the alert</b>, and only when used against one of the wall's decoys; the rest (DB, SMTP, AWS…) are for show. The wall itself generates the responses on this page when you open them, with a sample canary; looking at them doesn't count as a hit. What bots send is not stored.</p>
-</div>
+</main>
 
 <div class="tip" id="tip"></div>
 
 <div class="modal" id="modal" hidden>
   <div class="modal-bg" data-close></div>
   <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="m-title" tabindex="-1">
-    <div class="modal-head"><span class="mt" id="m-title"></span><button class="x" data-close aria-label="Close">×</button></div>
-    <div class="modal-meta"><span class="kind" id="m-kind"></span><span id="m-ctx"></span></div>
+    <div class="modal-head"><span class="mt" id="m-title" role="heading" aria-level="2"></span><button class="x" data-close aria-label="Close">×</button></div>
+    <div class="modal-meta"><span class="kind" id="m-kind"></span><span id="m-ctx" role="status"></span></div>
+    <div class="visita" id="m-visita" hidden></div>
     <div class="explain" id="m-explain"></div>
     <div class="modal-tools" id="m-tools"></div>
-    <pre class="resp" id="m-body"></pre>
+    <pre class="resp" id="m-body" tabindex="0" role="region" aria-label="Response body"></pre>
     <iframe class="render" id="m-frame" title="Rendered response" sandbox hidden></iframe>
     <div class="modal-note" id="m-note"></div>
   </div>

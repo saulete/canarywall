@@ -186,14 +186,21 @@ d = json.load(open(sys.argv[1]))
 pide = lambda i: json.load(urllib.request.urlopen(sys.argv[2] + "/panel/cebo?id=" + urllib.parse.quote(i)))
 r = {c["id"]: pide(c["id"]) for c in d["cebos"]}
 apagados = [c["ruta"] for c in d["cebos"] if c["apagado"]]
-sys.exit(not (d["usos"] == 1 and "<script>" in d["ultimos"][0]["navegador"] and apagados == ["/wp-login.php"]
+sys.exit(not (d["usos"] == 1 and "<script>" in d["ultimos"]["filas"][0]["navegador"] and apagados == ["/wp-login.php"]
               and b"LLM_API_KEY=sk-" in base64.b64decode(r["GET /.env"]["cuerpo"])
               and all(r[c["id"]]["estado"] == c["estado"] for c in d["cebos"])))
 PY
 ok $? "cuentas, y la respuesta de cada cebo"
 igual "$(eventos "$E1")" "$n" "mirar los cebos en el panel no cuenta como toque"
+de 198.51.100.72 /.env >/dev/null; curl -s "http://127.0.0.1:$RPP/panel/toques" | python3 -c '
+import base64, json, sys, urllib.parse, urllib.request
+f = json.load(sys.stdin)["filas"][0]
+q = urllib.parse.urlencode({"n": f["n"], "hora": f["hora"]})
+r = json.load(urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/panel/toque?" + q))
+sys.exit(f["estado"] != 200 or f["ip"] != "198.51.100.72" or base64.b64decode(r["cuerpo"]) != open(sys.argv[2], "rb").read())' $RPP "$T/c2.txt"
+ok $? "desde un toque se ve lo que recibió ese bot, con su clave"
 curl -sI $P/panel/datos | grep -qi '^content-type: application/json'; ok $? "lo que mandan los bots sale como JSON, nunca como HTML"
-mal=0; for r in panel panel/datos panel/cebo panel/panel.js; do [ "$(codigo -H 'Host: malo.example' $P/$r) $(codigo -X POST $P/$r)" = "403 405" ] || mal=1; done
+mal=0; for r in panel panel/datos panel/cebo panel/toques panel/toque panel/panel.js; do [ "$(codigo -H 'Host: malo.example' $P/$r) $(codigo -X POST $P/$r)" = "403 405" ] || mal=1; done
 ok $mal "solo lectura y solo desde local"
 mal=0; for r in panel panel/datos panel/cebo; do curl -s "http://127.0.0.1:$RPP/$r?id=GET%20/.env" | grep -qF -e "$SO" -e secreto-de-la-demo && mal=1; done
 ok $mal "los secretos no salen en el panel"

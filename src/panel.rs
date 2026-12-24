@@ -189,6 +189,8 @@ pub fn rutas(muro: Arc<Muro>, registro: Arc<Registro>) -> Router {
         .route("/panel/panel.js", estatico("text/javascript; charset=utf-8", include_str!("panel.js")))
         .route("/panel/datos", get(ver_datos))
         .route("/panel/cebo", get(ver_cebo))
+        .route("/panel/toques", get(ver_toques))
+        .route("/panel/toque", get(ver_toque))
         .layer(middleware::from_fn(solo_local))
         .with_state((muro, registro))
 }
@@ -200,16 +202,32 @@ fn idioma(q: &HashMap<String, String>) -> usize {
     if q.get("lang").is_some_and(|l| l == "en") { EN } else { ES }
 }
 
-async fn ver_datos(State((muro, registro)): Estado, Query(q): Consulta) -> Json<Value> {
-    Json(datos(&registro.eventos(), &muro.trampas, &|r| muro.permitida(r), Utc::now(), idioma(&q)))
+/// Lee el registro en otro hilo: con muchos toques tarda, y la web no tiene por qué esperar al panel.
+async fn con_eventos(
+    (muro, registro): (Arc<Muro>, Arc<Registro>),
+    f: impl FnOnce(&Muro, &[Evento]) -> Option<Value> + Send + 'static,
+) -> Response {
+    match tokio::task::spawn_blocking(move || f(&muro, &registro.eventos())).await {
+        Ok(Some(v)) => Json(v).into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
-async fn ver_cebo(State((muro, registro)): Estado, Query(q): Consulta) -> Response {
-    let id = q.get("id").map_or("", String::as_str);
-    match cebo(id, &registro.eventos(), &muro.trampas, &|r| muro.permitida(r), idioma(&q)) {
-        Some(v) => Json(v).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
+async fn ver_datos(State(s): Estado, Query(q): Consulta) -> Response {
+    con_eventos(s, move |m, ev| Some(datos(ev, &m.trampas, &|r| m.permitida(r), Utc::now(), idioma(&q)))).await
+}
+
+async fn ver_toques(State(s): Estado, Query(q): Consulta) -> Response {
+    con_eventos(s, move |_, ev| Some(toques(ev, q.get("antes").and_then(|n| n.parse().ok())))).await
+}
+
+async fn ver_toque(State(s): Estado, Query(q): Consulta) -> Response {
+    con_eventos(s, move |m, ev| toque(q.get("n")?.parse().ok()?, q.get("hora")?, ev, &m.trampas, idioma(&q))).await
+}
+
+async fn ver_cebo(State(s): Estado, Query(q): Consulta) -> Response {
+    con_eventos(s, move |m, ev| cebo(q.get("id")?, ev, &m.trampas, &|r| m.permitida(r), idioma(&q))).await
 }
 
 /// Sin mirar el Host, una web cualquiera abierta en el navegador podría leer el panel (DNS rebinding).
@@ -301,15 +319,99 @@ fn datos(ev: &[Evento], t: &Trampas, permitida: &dyn Fn(&str) -> bool, ahora: Da
             "ip": ip, "toques": n, "verificada": con_ip().filter(|e| e.ip == *ip).all(|e| e.ip_verificada),
         })).collect::<Vec<_>>(),
         "usados": usados().take(50).map(fila).collect::<Vec<_>>(),
-        "ultimos": ev.iter().rev().take(200).map(fila).collect::<Vec<_>>(),
+        "ultimos": toques(ev, None),
     })
 }
 
 fn fila(e: &Evento) -> Value {
     json!({
         "hora": e.hora, "ip": e.ip, "verificada": e.ip_verificada, "metodo": e.metodo, "ruta": e.ruta,
-        "navegador": e.user_agent, "clave": e.clave_presentada, "usado": e.canario_usado,
+        "navegador": e.user_agent, "clave": e.clave_presentada, "usado": e.canario_usado, "estado": e.estado,
+        "n": e.posicion,
     })
+}
+
+const PAGINA: usize = 50;
+const NAVEGABLES: usize = 10_000;
+
+/// Una página de toques, del más nuevo al más viejo. `antes`: el `siguiente` de la página anterior; como es
+/// un número de línea, los toques que van entrando no mueven las páginas.
+fn toques(ev: &[Evento], antes: Option<u64>) -> Value {
+    let ev = &ev[ev.len().saturating_sub(NAVEGABLES)..];
+    let fin = antes.map_or(ev.len(), |n| ev.partition_point(|e| e.posicion < n));
+    let inicio = fin.saturating_sub(PAGINA);
+    json!({
+        "filas": ev[inicio..fin].iter().rev().map(fila).collect::<Vec<_>>(),
+        "siguiente": (inicio > 0).then(|| ev[inicio].posicion),
+        "total": ev.len(),
+    })
+}
+
+/// Lo que recibió ese bot. La hora confirma que el número sigue siendo de ese toque: al reiniciar el muro
+/// se vuelve a contar.
+fn toque(n: u64, hora: &str, ev: &[Evento], t: &Trampas, l: usize) -> Option<Value> {
+    let e = ev.iter().find(|e| e.posicion == n && e.hora == hora)?;
+    let (r, goteo) = t.repite(e)?;
+    let estado = if e.estado == 0 { r.estado.as_u16() } else { e.estado };
+    let sin_cuerpo = match () {
+        _ if estado == 304 => Some("304"),
+        _ if e.metodo == "HEAD" => Some("head"),
+        _ if r.cuerpo.is_empty() => Some("vacio"),
+        _ => None,
+    };
+    let cuerpo = if sin_cuerpo.is_some() { &[][..] } else { &r.cuerpo };
+    let [que, explica, nota] = textos(e, t);
+    let mut v = fila(e);
+    v.as_object_mut()?.extend([
+        ("estado".into(), json!(estado)),
+        ("tipo".into(), json!(if estado == 304 { "" } else { r.tipo })),
+        ("cuerpo".into(), json!(BASE64_STANDARD.encode(cuerpo))),
+        ("sin_cuerpo".into(), json!(sin_cuerpo)),
+        ("goteo".into(), json!(goteo.filter(|_| sin_cuerpo.is_none()))),
+        // Con el registro en un disco, un toque puede ser de una versión anterior del muro.
+        ("otra_version".into(), json!(estado != 304 && estado != r.estado.as_u16())),
+        ("que".into(), json!(que[l])),
+        ("explica".into(), json!(explica[l])),
+        ("nota".into(), json!(nota[l])),
+    ]);
+    Some(v)
+}
+
+/// La explicación del ejemplo que más se le parece.
+fn textos(e: &Evento, t: &Trampas) -> [Texto; 3] {
+    const OTRA: Texto = ["Gateway · ruta que no existe", "Gateway · unknown route"];
+    if e.clave_presentada.is_some() && !e.canario_usado {
+        return [
+            ["Gateway · con una clave ajena", "Gateway · with someone else's key"],
+            ["El bot presentó una clave que no es nuestra, y el muro la rechaza como haría OpenAI.",
+             "The bot presented a key that isn't ours, and the wall rejects it as OpenAI would."],
+            ["La clave es ajena: solo guardamos sus extremos, así que en el mensaje real se veían algunos caracteres más. No salta la alerta.",
+             "The key is someone else's: we only store its ends, so the real message showed a few more characters. No alert fires."],
+        ];
+    }
+    let pedida = e.ruta.split('?').next().unwrap_or_default();
+    let v1 = pedida.find("/v1/").map_or(pedida, |i| &pedida[i..]);
+    let iguales = |m: &&Muestra| m.con_canario == e.canario_usado;
+    let por_ruta = |r: &str, con_metodo: bool| {
+        MUESTRAS.iter().filter(iguales).find(|m| m.ruta == r && (!con_metodo || m.metodo == e.metodo))
+    };
+    let m = por_ruta(pedida, true)
+        .or_else(|| por_ruta(pedida, false))
+        .or_else(|| por_ruta(v1, true))
+        .or_else(|| por_ruta(v1, false));
+    if m.is_none() && (pedida.contains("/v1/") || e.trampa.ends_with("llm/*")) {
+        return [
+            OTRA,
+            ["El gateway falso no tiene esa ruta y contesta un 404 sin cuerpo, como la API de OpenAI.",
+             "The fake gateway has no such route and answers a 404 with no body, like OpenAI's API."],
+            ["El bot estaba probando direcciones.", "The bot was trying addresses."],
+        ];
+    }
+    let m = m.or_else(|| {
+        let i = t.busca(pedida);
+        MUESTRAS.iter().find(|m| m.ruta == e.trampa || (i.is_some() && t.busca(m.ruta) == i))
+    });
+    m.map_or([[""; 2]; 3], |m| [m.que, m.explica, m.nota])
 }
 
 /// La trampa que ha saltado o, si es un patrón, lo que se pidió.
@@ -340,7 +442,7 @@ fn anfitrion(ev: &[Evento]) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{alerta::Alerta, canario::Secreto, catalogo::Familias};
+    use crate::{alerta::Alerta, canario::Secreto, catalogo::Familias, origen::{Fuente, Origen}};
     use chrono::TimeDelta;
 
     fn trampas(toml: &str) -> (Trampas, Arc<Registro>, std::path::PathBuf) {
@@ -355,7 +457,7 @@ mod tests {
             &familias,
             vec![],
             Default::default(),
-            Default::default(),
+            toml::from_str("trozo_bytes = 1000000\npausa_ms = 0").unwrap(),
             Secreto::prueba(CLAVE),
             registro.clone(),
             alerta,
@@ -429,7 +531,7 @@ mod tests {
         assert!(cuerpo(&chat).contains("insufficient_quota"));
 
         let sql = ver("GET /db.sql");
-        assert_eq!(sql["goteo"], json!({ "trozo": 24, "pausa_ms": 400, "max_segundos": 20 }));
+        assert_eq!(sql["goteo"], json!({ "trozo": 1_000_000, "pausa_ms": 0, "max_segundos": 20 }));
         assert!(ver("GET /wp-login.php")["tipo"].as_str().unwrap().starts_with("text/html"));
     }
 
@@ -464,7 +566,7 @@ mod tests {
         assert_eq!(v["ips"][0], json!({ "ip": "203.0.113.1", "toques": 2, "verificada": true }));
         assert_eq!(v["ips"][1]["verificada"], false);
         // Lo más nuevo, primero.
-        assert_eq!(v["ultimos"][0]["ruta"], "/llm/v1/x?a=1");
+        assert_eq!(v["ultimos"]["filas"][0]["ruta"], "/llm/v1/x?a=1");
         assert_eq!(v["usados"].as_array().unwrap().len(), 1);
         let horas = v["horas"].as_array().unwrap();
         assert_eq!(horas.len(), 24);
@@ -493,5 +595,122 @@ mod tests {
         // Las dos páginas tienen las mismas piezas: el código es uno.
         let ids = |h: &str| h.split("id=\"").skip(1).map(|x| x.split('"').next().unwrap().to_string()).collect::<Vec<_>>();
         assert_eq!(ids(include_str!("panel.html")), ids(include_str!("panel.en.html")));
+    }
+
+    fn numerados(n: u64) -> Vec<Evento> {
+        (100..100 + n)
+            .map(|posicion| Evento { posicion, ruta: format!("/{posicion}"), hora: "h".into(), ..Default::default() })
+            .collect()
+    }
+
+    fn rutas_de(v: &Value) -> Vec<String> {
+        v["filas"].as_array().unwrap().iter().map(|f| f["ruta"].as_str().unwrap().into()).collect()
+    }
+
+    #[test]
+    fn las_paginas_no_se_mueven_aunque_entren_toques() {
+        let ev = numerados(120);
+        let una = toques(&ev, None);
+        assert_eq!((rutas_de(&una).len(), &una["total"]), (50, &json!(120)));
+        assert_eq!(rutas_de(&una)[0], "/219");
+        assert_eq!(rutas_de(&una)[49], "/170");
+        // Entran 30 más y la segunda página sigue donde acababa la primera.
+        let dos = toques(&numerados(150), una["siguiente"].as_u64());
+        assert_eq!((rutas_de(&dos)[0].as_str(), rutas_de(&dos)[49].as_str()), ("/169", "/120"));
+        let tres = toques(&ev, dos["siguiente"].as_u64());
+        assert_eq!((rutas_de(&tres).len(), &tres["siguiente"]), (20, &Value::Null));
+        assert_eq!(toques(&[], None)["total"], 0);
+    }
+
+    #[test]
+    fn se_navega_como_mucho_por_los_ultimos_10_000() {
+        let ev = numerados(10_120);
+        let v = toques(&ev, None);
+        assert_eq!(v["total"], 10_000);
+        let ultima = toques(&ev, Some(220 + 50));
+        assert_eq!((rutas_de(&ultima).len(), &ultima["siguiente"]), (50, &Value::Null));
+        assert_eq!(rutas_de(&toques(&ev, Some(220))).len(), 0);
+    }
+
+    /// Pide como un bot y devuelve lo que recibió.
+    async fn pide(t: &Trampas, metodo: &str, ruta: &str, cab: &[(&str, &str)]) -> (u16, String, Vec<u8>) {
+        let mut req = Request::builder().method(metodo).uri(ruta).header("host", "saul.example");
+        for (n, v) in [("x-forwarded-proto", "https")].iter().chain(cab) {
+            req = req.header(*n, *v);
+        }
+        let req = req.body(axum::body::Body::empty()).unwrap();
+        let url = reqwest::Url::parse(&format!("http://web{ruta}")).unwrap();
+        let ip = "203.0.113.5".parse().unwrap();
+        let origen = Origen { ip, fuente: Fuente::Conexion, conexion: ip, verificada: true, dudosa: false };
+        let r = t.responde(t.busca(url.path()).unwrap(), &t.visita(&url, &req), &origen);
+        let estado = r.status().as_u16();
+        let tipo = r.headers().get("content-type").map_or("", |v| v.to_str().unwrap()).to_string();
+        let cuerpo = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
+        (estado, tipo, cuerpo.to_vec())
+    }
+
+    #[tokio::test]
+    async fn cada_toque_ensena_exactamente_lo_que_recibio_ese_bot() {
+        let (t, registro, _) = trampas("login = true");
+        let clave = Secreto::prueba(CLAVE).nuevo_canario();
+        let bearer = format!("Bearer {clave}");
+        let mut casos = Vec::new();
+        for m in MUESTRAS {
+            let cab = if m.con_canario { vec![("authorization", bearer.as_str())] } else { vec![] };
+            casos.push((m.metodo, m.ruta, cab));
+        }
+        casos.push(("GET", "/x/../%2Eenv.local?a=1", vec![]));
+        casos.push(("POST", "/llm/v1/chat/completions", vec![("x-api-key", &clave)]));
+        casos.push(("GET", "/v1/chat/completions", vec![]));
+        casos.push(("POST", "/wp-login.php", vec![]));
+        for (metodo, ruta, cab) in casos {
+            let (estado, tipo, cuerpo) = pide(&t, metodo, ruta, &cab).await;
+            let ev = registro.eventos();
+            let e = ev.last().unwrap();
+            assert_eq!(e.estado, estado, "{metodo} {ruta}");
+            let v = toque(e.posicion, &e.hora, &ev, &t, ES).unwrap();
+            assert_eq!((&v["estado"], &v["tipo"]), (&json!(estado), &json!(tipo)), "{metodo} {ruta}");
+            assert!(BASE64_STANDARD.decode(v["cuerpo"].as_str().unwrap()).unwrap() == cuerpo, "{metodo} {ruta}");
+            assert_eq!(v["sin_cuerpo"], Value::Null, "{metodo} {ruta}");
+            assert!(!v["que"].as_str().unwrap().is_empty() && !v["explica"].as_str().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn lo_que_no_llevo_cuerpo_se_dice() {
+        let (t, registro, _) = trampas("");
+        let ver = |registro: &Registro| {
+            let ev = registro.eventos();
+            let e = ev.last().unwrap();
+            toque(e.posicion, &e.hora, &ev, &t, ES).unwrap()
+        };
+        pide(&t, "HEAD", "/db.sql", &[]).await;
+        let v = ver(&registro);
+        assert_eq!((&v["sin_cuerpo"], &v["estado"], &v["cuerpo"], &v["goteo"]), (&json!("head"), &json!(200), &json!(""), &Value::Null));
+        assert_eq!(pide(&t, "GET", "/.env", &[("if-none-match", "*")]).await.0, 304);
+        let v = ver(&registro);
+        assert_eq!((&v["sin_cuerpo"], &v["estado"], &v["cuerpo"]), (&json!("304"), &json!(304), &json!("")));
+        assert_eq!(pide(&t, "GET", "/llm/v1/otra", &[]).await.0, 404);
+        assert_eq!(ver(&registro)["sin_cuerpo"], "vacio");
+    }
+
+    #[tokio::test]
+    async fn una_clave_ajena_no_se_inventa() {
+        let (t, registro, _) = trampas("");
+        pide(&t, "GET", "/v1/models", &[("authorization", "Bearer sk-DEOTRO1234567890XYZ")]).await;
+        let ev = registro.eventos();
+        let v = toque(ev[0].posicion, &ev[0].hora, &ev, &t, ES).unwrap();
+        let texto = cuerpo(&v);
+        assert!(texto.contains("Incorrect API key provided: sk-…") && texto.contains("0XYZ. You can"), "{texto}");
+        assert!(v["nota"].as_str().unwrap().contains("ajena"));
+    }
+
+    #[test]
+    fn un_numero_que_ya_es_de_otro_toque_no_abre_nada() {
+        let (t, ..) = trampas("");
+        let ev = [Evento { posicion: 7, trampa: "/.env".into(), ruta: "/.env".into(), hora: "ahora".into(), ..Default::default() }];
+        assert!(toque(7, "ahora", &ev, &t, ES).is_some());
+        assert!(toque(7, "antes", &ev, &t, ES).is_none());
+        assert!(toque(8, "ahora", &ev, &t, ES).is_none());
     }
 }

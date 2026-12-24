@@ -259,6 +259,8 @@ impl Trampas {
                 .as_ref()
                 .map(|c| if v.trae_canario { c.clone() } else { enmascara(c) }),
             canario_usado: v.trae_canario,
+            estado: r.estado.as_u16(),
+            posicion: 0,
         };
         self.registro.apunta(&mut evento);
         if evento.canario_usado {
@@ -309,6 +311,36 @@ impl Trampas {
         })
     }
 
+    /// Vuelve a hacer la respuesta de un toque ya registrado, con la clave que se llevó ese bot. No se
+    /// registra ni avisa. `None`: ya no existe esa trampa.
+    pub fn repite(&self, e: &Evento) -> Option<(Respuesta, Option<Value>)> {
+        let t = self.lista.iter().find(|t| t.nombre == e.trampa)?;
+        let entera = if e.ruta.starts_with('/') { format!("http://web{}", e.ruta) } else { e.ruta.clone() };
+        let ruta = reqwest::Url::parse(&entera).ok()?.path().to_string();
+        // De una clave ajena solo se guardan los extremos: se rellena para que OpenAI la enmascarase igual.
+        let clave = e.clave_presentada.as_ref().map(|c| match c.split_once('…') {
+            Some((ini, fin)) if !e.canario_usado && !fin.is_empty() => format!("{ini}…………{}{fin}", "*".repeat(9)),
+            _ => c.clone(),
+        });
+        // El esquema no se guarda: de puertas afuera es https.
+        let local = ["localhost", "127.0.0.1"].iter().any(|h| e.host.split(':').next() == Some(h));
+        let v = Visita {
+            metodo: e.metodo.parse().unwrap_or_default(),
+            uri: e.ruta.clone(),
+            ruta,
+            cab: cabeceras(&e.host, if local { "http" } else { "https" }),
+            clave,
+            trae_canario: e.canario_usado,
+        };
+        let r = self.prepara(t.cebo, &v, e.canario.as_deref().unwrap_or_default());
+        Some((r, t.tarpit.then(|| self.goteo())))
+    }
+
+    fn goteo(&self) -> Value {
+        let c = &self.tarpit;
+        json!({ "trozo": c.trozo_bytes.max(1), "pausa_ms": c.pausa_ms, "max_segundos": c.max_segundos })
+    }
+
     /// Lo que recibiría un bot, para el panel: ni se registra ni avisa, y el canario no es de nadie.
     /// Sin trampa activa, el acceso de WordPress, que viene apagado.
     pub fn muestra(
@@ -322,22 +354,15 @@ impl Trampas {
         let t = trampa.map(|i| &self.lista[i]);
         let (cebo, gotea) = t.map_or((Cebo::Wordpress, true), |t| (t.cebo, t.tarpit));
         let canario = self.secreto.nuevo_canario();
-        let mut cab = HeaderMap::new();
-        if let Ok(h) = HeaderValue::from_str(host) {
-            cab.insert(header::HOST, h);
-        }
-        cab.insert("x-forwarded-proto", HeaderValue::from_static("https"));
         let v = Visita {
             metodo: metodo.parse().unwrap_or_default(),
             uri: ruta.into(),
             ruta: ruta.into(),
-            cab,
+            cab: cabeceras(host, "https"),
             clave: con_canario.then(|| canario.clone()),
             trae_canario: con_canario,
         };
-        let c = &self.tarpit;
-        let goteo = json!({ "trozo": c.trozo_bytes.max(1), "pausa_ms": c.pausa_ms, "max_segundos": c.max_segundos });
-        (self.prepara(cebo, &v, &canario), gotea.then_some(goteo))
+        (self.prepara(cebo, &v, &canario), gotea.then(|| self.goteo()))
     }
 
     /// Suelta el cuerpo a trocitos; la plaza se libera al acabar o si el cliente se va.
@@ -358,6 +383,15 @@ impl Trampas {
             },
         ))
     }
+}
+
+fn cabeceras(host: &str, esquema: &'static str) -> HeaderMap {
+    let mut cab = HeaderMap::new();
+    if let Ok(h) = HeaderValue::from_str(host) {
+        cab.insert(header::HOST, h);
+    }
+    cab.insert("x-forwarded-proto", HeaderValue::from_static(esquema));
+    cab
 }
 
 /// La web tal como la pidió el visitante, para que el cebo lo lleve a la pasarela falsa.

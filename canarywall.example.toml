@@ -56,6 +56,7 @@ max_conexiones = 50  # por encima, el cebo se sirve sin gotear
 [registro]
 fichero = "eventos.jsonl"
 dias_datos_personales = 14   # después se borran IP, user-agent y query; 0: no se guardan nunca
+max_eventos = 100000         # toques que se conservan; al pasarse un 10 %, se borran los más viejos
 
 [alerta]
 # webhook = "https://..."    # mejor en CANARYWALL_ALERTA_WEBHOOK

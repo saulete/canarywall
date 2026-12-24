@@ -19,6 +19,13 @@
     calma: 'Nadie ha usado una clave falsa en las últimas 24 h',
     calma2: 'Los bots pueden tocar trampas y llevarse claves; el aviso salta cuando alguien intenta usar una.',
     ninguna: 'Todavía ninguna.', nadieUso: 'Nadie ha usado una clave falsa.', nadieCayo: 'Todavía no ha caído nadie.',
+    mostrando: (n, total) => `Mostrando ${n} de ${total}`, hay: (n) => ` (los más recientes de ${n})`,
+    mas: 'Ver más', noHayMas: 'No hay más', usoClave: 'usó una clave falsa', sinIp: 'IP borrada', sinEstado: '—',
+    visita: (h, ip, con, ua) => `Toque de las ${h} · ${ip} (${con})${ua && ` · ${ua}`}`,
+    head: '(sin cuerpo: el bot pidió solo las cabeceras, con HEAD)', 304: '(sin cuerpo: el bot ya tenía el fichero y el muro le dijo que no había cambiado)',
+    vacio: '(sin cuerpo: la respuesta va vacía)', sinCuerpo: 'sin cuerpo',
+    goteoVisto: ' No queda registrado si el bot esperó hasta el final.', otraVersion: ' El muro ha cambiado desde entonces: lo que recibió pudo ser algo distinto.',
+    yaNo: 'Este toque ya no está en el registro. Recarga la página.', quieto: 'movimiento reducido: se muestra entera',
     nToques: (n) => `${n} ${n === 1 ? 'toque' : 'toques'}`,
     pico: (n, h) => `Cada barra es una hora. Pico de ${n} a las ${h} h.`,
     sinToques: 'Cada barra es una hora. Sin toques en las últimas 24 horas.',
@@ -38,6 +45,13 @@
     calma: 'Nobody has used a fake key in the last 24 h',
     calma2: 'Bots may touch traps and take keys; the warning fires when someone tries to use one.',
     ninguna: 'None yet.', nadieUso: 'Nobody has used a fake key.', nadieCayo: 'Nobody has fallen for it yet.',
+    mostrando: (n, total) => `Showing ${n} of ${total}`, hay: (n) => ` (the most recent of ${n})`,
+    mas: 'Show more', noHayMas: 'No more', usoClave: 'used a fake key', sinIp: 'IP deleted', sinEstado: '—',
+    visita: (h, ip, con, ua) => `Hit at ${h} · ${ip} (${con})${ua && ` · ${ua}`}`,
+    head: '(no body: the bot asked for the headers only, with HEAD)', 304: '(no body: the bot already had the file and the wall said it had not changed)',
+    vacio: '(no body: the response is empty)', sinCuerpo: 'no body',
+    goteoVisto: ' There is no record of whether the bot waited to the end.', otraVersion: ' The wall has changed since then: what the bot got may have been different.',
+    yaNo: 'This hit is no longer in the log. Reload the page.', quieto: 'reduced motion: shown whole',
     nToques: (n) => `${n} ${n === 1 ? 'hit' : 'hits'}`,
     pico: (n, h) => `Each bar is one hour. Peak of ${n} at ${h}:00.`,
     sinToques: 'Each bar is one hour. No hits in the last 24 hours.',
@@ -48,6 +62,20 @@
     renderizado: 'Render', codigo: 'View code', reproducir: '▶ Replay drip', entera: 'View whole', completo: 'complete',
   };
   const T = document.documentElement.lang === 'en' ? EN : ES;
+  const quieto = matchMedia('(prefers-reduced-motion: reduce)');
+  const num = (n) => n.toLocaleString(T.lang, { useGrouping: 'always' });
+
+  // --- Tamaño del texto: se recuerda en este navegador.
+  function talla(grande) {
+    document.body.classList.toggle('lg', grande);
+    $('sz-a').setAttribute('aria-pressed', !grande);
+    $('sz-ap').setAttribute('aria-pressed', grande);
+    try { localStorage.setItem('talla', grande ? 'A+' : 'A'); } catch { /* sin almacenamiento, no se recuerda */ }
+    dispatchEvent(new Event('resize'));
+  }
+  $('sz-a').addEventListener('click', () => talla(false));
+  $('sz-ap').addEventListener('click', () => talla(true));
+  try { if (localStorage.getItem('talla') === 'A+') talla(true); } catch { /* igual */ }
 
   const decimal = (n) => String(n).replace('.', T.decimal);
 
@@ -63,7 +91,11 @@
     if (!filas.length) return $(id).replaceChildren(crea('div', 'vacio', vacio));
     const t = crea('table');
     const cabecera = crea('tr');
-    for (const c of columnas) cabecera.append(crea('th', c === T.toques ? 'num' : '', c));
+    for (const c of columnas) {
+      const th = crea('th', c === T.toques ? 'num' : '', c);
+      th.scope = 'col';
+      cabecera.append(th);
+    }
     t.append(cabecera);
     for (const celdas of filas) {
       const tr = crea('tr');
@@ -100,27 +132,68 @@
       sub.textContent = T.calma2;
     }
 
-    $('toques').textContent = d.toques;
-    $('entregados').textContent = d.entregados;
-    $('usos').textContent = d.usos;
+    $('toques').textContent = num(d.toques);
+    $('entregados').textContent = num(d.entregados);
+    $('usos').textContent = num(d.usos);
     $('usos').classList.toggle('alert', d.usos > 0);
-    $('ips-distintas').textContent = d.ips_distintas;
+    $('ips-distintas').textContent = num(d.ips_distintas);
 
     grafico(d.horas);
     cebos(d.cebos);
 
-    tabla('trampas', [T.ruta, T.toques], d.trampas.map(([r, n]) => [['mono', r], ['num', n]]), T.ninguna);
+    tabla('trampas', [T.ruta, T.toques], d.trampas.map(([r, n]) => [['mono', r], ['num', num(n)]]), T.ninguna);
     tabla('ips', ['IP', T.toques, T.verificada],
-      d.ips.map((i) => [['mono ip', i.ip], ['num', i.toques], ['', pastilla(i.verificada, T.si, T.no)]]), T.ninguna);
+      d.ips.map((i) => [['mono ip', i.ip], ['num', num(i.toques)], ['', pastilla(i.verificada, T.si, T.no)]]), T.ninguna);
     $('tarjeta-usados').classList.toggle('alert', d.usos > 0);
     tabla('usados', [T.hora, 'IP', T.clave, T.mordio],
       d.usados.map((u) => [['mono hora', hora(u.hora, true)], ['mono ip', u.ip], ['mono used', u.clave || ''], ['mono', u.ruta]]),
       T.nadieUso);
-    tabla('ultimos', [T.hora, 'IP', T.conexion, T.metodo, T.ruta, T.navegador],
-      d.ultimos.map((u) => [
-        ['mono hora', hora(u.hora, true)], ['mono ip', u.ip], ['', pastilla(u.verificada, 'Cloudflare', T.directa)],
-        ['mono', u.metodo], ['mono', crea('span', u.usado ? 'used' : '', u.ruta)], ['', u.navegador],
-      ]), T.nadieCayo);
+    lista(d.ultimos, d.toques);
+  }
+
+  // --- Últimos toques: páginas por número de línea, para que no se muevan si entran más.
+  function lista(primera, enTotal) {
+    const mas = $('mas');
+    let siguiente = null, vistos = 0;
+    const anade = (p) => {
+      siguiente = p.siguiente;
+      vistos += p.filas.length;
+      $('ultimos').append(...p.filas.map(fila));
+      const total = siguiente === null ? vistos : Math.max(vistos, primera.total);
+      $('cuantos').textContent = T.mostrando(num(vistos), num(total)) + (enTotal > primera.total ? T.hay(num(enTotal)) : '');
+      // No se desactiva de verdad: quien va con teclado perdería el sitio.
+      mas.setAttribute('aria-disabled', siguiente === null);
+      mas.textContent = siguiente === null ? T.noHayMas : T.mas;
+    };
+    if (!primera.total) return $('ultimos').replaceChildren(crea('div', 'vacio', T.nadieCayo));
+    $('ultimos').replaceChildren();
+    anade(primera);
+    mas.hidden = primera.siguiente === null;
+    let pidiendo = false;
+    mas.addEventListener('click', async () => {
+      if (siguiente === null || pidiendo) return;
+      pidiendo = true;
+      try { anade(await pide(`/panel/toques?antes=${siguiente}`)); } catch { $('cuantos').textContent = T.falloDatos; }
+      pidiendo = false;
+    });
+  }
+
+  const conexion = (u) => (u.verificada ? 'Cloudflare' : T.directa);
+
+  function fila(u) {
+    const b = crea('button', 'row hit');
+    b.setAttribute('aria-haspopup', 'dialog');
+    const con = crea('span', 'conn'), ruta = crea('span', u.usado ? 'route used' : 'route', u.ruta), fin = crea('span', 'fin');
+    con.append(pastilla(u.verificada, 'Cloudflare', T.directa));
+    if (u.usado) ruta.append(' ', crea('span', 'marca', T.usoClave));
+    fin.append(crea('span', claseEstado(u.estado), u.estado || T.sinEstado), ' ', crea('span', 'go', T.ver));
+    const piezas = [crea('span', 'time', hora(u.hora, true)), crea('span', 'ip', u.ip || T.sinIp), con,
+      crea('span', 'method', u.metodo), ruta, crea('span', 'ua', u.navegador), fin];
+    // Con espacios entre medias, para que un lector de pantalla no lo lea todo pegado.
+    for (const p of piezas) b.append(p, ' ');
+    const q = new URLSearchParams({ lang: T.lang, n: u.n, hora: u.hora });
+    b.addEventListener('click', () => abre(`${u.metodo} ${u.ruta}`, `/panel/toque?${q}`, b, u));
+    return b;
   }
 
   function grafico(horas) {
@@ -134,14 +207,14 @@
     };
     const dibuja = () => {
       // En pantallas estrechas se dibuja a su ancho, para que los números se lean.
-      const W = Math.min(720, svg.parentNode.clientWidth - 30), H = 180;
-      const izq = 30, der = 8, alto = H - 34, base = H - 22;
+      const W = Math.max(200, Math.min(720, svg.parentNode.clientWidth - 32)), H = 190;
+      const izq = 32, der = 8, alto = H - 36, base = H - 24;
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
       svg.replaceChildren();
       for (const v of new Set([0, Math.round(max / 2), max])) {
         const y = base - (v / max) * alto;
         svg.append(el('line', { x1: izq, x2: W - der, y1: y, y2: y, class: v ? 'gl' : 'axis' }));
-        const t = el('text', { x: izq - 6, y: y + 3, class: 'atick', 'text-anchor': 'end' });
+        const t = el('text', { x: izq - 6, y: y + 4, class: 'atick', 'text-anchor': 'end' });
         t.textContent = v;
         svg.append(t);
       }
@@ -149,24 +222,30 @@
       horas.forEach(({ toques }, i) => {
         const x = izq + i * hueco, h = Math.max(1, (toques / max) * alto);
         const r = el('rect', { x: x + (hueco - ancho) / 2, y: base - h, width: ancho, height: h, rx: 3, class: 'bar' });
-        r.style.opacity = toques ? '1' : '0.18';
+        r.style.opacity = toques ? '1' : '0.22';
         // La zona sensible es toda la columna: una barra de 1 px no se puede señalar.
         const zona = el('rect', { x, y: 0, width: hueco, height: base, fill: 'transparent' });
         zona.addEventListener('mousemove', (ev) => {
           tip.textContent = `${dos(locales[i])}:00 · ${T.nToques(toques)}`;
-          tip.style.left = ev.clientX + 'px';
-          tip.style.top = ev.clientY + 'px';
+          const zoom = document.body.currentCSSZoom || 1;
+          tip.style.left = ev.clientX / zoom + 'px';
+          tip.style.top = ev.clientY / zoom + 'px';
           tip.style.opacity = '1';
         });
         zona.addEventListener('mouseleave', () => { tip.style.opacity = '0'; });
         svg.append(r, zona);
         if (locales[i] % 6 === 0) {
-          const t = el('text', { x: x + hueco / 2, y: H - 6, class: 'atick', 'text-anchor': 'middle' });
+          const t = el('text', { x: x + hueco / 2, y: H - 7, class: 'atick', 'text-anchor': 'middle' });
           t.textContent = dos(locales[i]) + 'h';
           svg.append(t);
         }
       });
     };
+    $('horas').replaceChildren(...horas.map(({ toques }, i) => {
+      const tr = crea('tr');
+      tr.append(crea('td', '', `${dos(locales[i])}:00`), crea('td', '', toques));
+      return tr;
+    }));
     dibuja();
     addEventListener('resize', dibuja);
     const pico = horas.reduce((a, b, i) => (b.toques > horas[a].toques ? i : a), 0);
@@ -182,13 +261,14 @@
     caja.replaceChildren();
     let grupo = '';
     for (const c of lista) {
-      if (c.grupo !== grupo) caja.append(crea('h4', '', (grupo = c.grupo)));
-      const b = crea('button', c.apagado ? 'decoy apagado' : 'decoy');
+      if (c.grupo !== grupo) caja.append(crea('h3', '', (grupo = c.grupo)));
+      const b = crea('button', c.apagado ? 'row apagado' : 'row');
       const ruta = crea('span', 'route', `${c.metodo} ${c.ruta}`);
       if (c.apagado) ruta.append(crea('span', 'off', T.apagado));
       const que = c.que + (c.gotea ? ` · ${T.gotas}` : '');
-      b.append(ruta, crea('span', 'what', que), crea('span', claseEstado(c.estado), c.estado), crea('span', 'go', T.ver));
-      b.addEventListener('click', () => abre(c, b));
+      b.setAttribute('aria-haspopup', 'dialog');
+      b.append(ruta, ' ', crea('span', 'what', que), ' ', crea('span', claseEstado(c.estado), c.estado), ' ', crea('span', 'go', T.ver));
+      b.addEventListener('click', () => abre(`${c.metodo} ${c.ruta}`, `/panel/cebo?lang=${T.lang}&id=${encodeURIComponent(c.id)}`, b));
       caja.append(b);
     }
   }
@@ -213,34 +293,39 @@
     return texto;
   }
 
-  async function abre(c, boton) {
+  /** `toque`: la fila de la que sale, si es la respuesta que recibió un bot concreto. */
+  async function abre(titulo, url, boton, toque) {
     const mio = ++turno;
     para();
     origen = boton;
-    $('m-title').textContent = `${c.metodo} ${c.ruta}`;
+    $('m-title').textContent = titulo;
+    $('m-visita').hidden = !toque;
+    if (toque) $('m-visita').textContent = T.visita(hora(toque.hora, true), toque.ip || T.sinIp, conexion(toque), toque.navegador);
     for (const id of ['m-kind', 'm-ctx', 'm-explain', 'm-note']) $(id).textContent = '';
     $('m-tools').replaceChildren();
     marco.hidden = true;
     cuerpo.hidden = false;
     cuerpo.textContent = T.cargando;
     modal.hidden = false;
-    modal.querySelector('.modal-box').focus();
+    $('todo').inert = true;
+    modal.querySelector('.x').focus();
     let d;
     try {
-      [d] = await Promise.all([pide(`/panel/cebo?lang=${T.lang}&id=` + encodeURIComponent(c.id)), espera(700)]);
-    } catch {
-      if (mio === turno) cuerpo.textContent = T.fallo;
+      [d] = await Promise.all([pide(url), espera(quieto.matches ? 150 : 700)]);
+    } catch (e) {
+      if (mio === turno) cuerpo.textContent = toque && e.message === '404' ? T.yaNo : T.fallo;
       return;
     }
     if (mio !== turno) return;
 
     const bytes = Uint8Array.from(atob(d.cuerpo), (x) => x.charCodeAt(0));
-    const zip = d.tipo === 'application/zip', html = d.tipo.startsWith('text/html');
-    const texto = zip ? abreZip(bytes) : new TextDecoder().decode(bytes);
+    const zip = !d.sin_cuerpo && d.tipo === 'application/zip', html = !d.sin_cuerpo && d.tipo.startsWith('text/html');
+    const texto = d.sin_cuerpo ? T[d.sin_cuerpo] : zip ? abreZip(bytes) : new TextDecoder().decode(bytes);
     $('m-kind').textContent = d.tipo.split(';')[0] || T.sinTipo;
     $('m-ctx').textContent = `${d.estado} · ${d.que}` + (d.goteo ? ` · ${T.gotas} (tarpit)` : '')
-      + (d.apagado ? ` · ${T.apagado}` : '');
-    $('m-note').textContent = d.nota + (d.apagado ? T.notaApagado : '');
+      + (d.apagado ? ` · ${T.apagado}` : '') + (d.sin_cuerpo ? ` · ${T.sinCuerpo}` : '');
+    $('m-note').textContent = d.nota + (d.apagado ? T.notaApagado : '') + (toque && d.goteo ? T.goteoVisto : '')
+      + (d.otra_version ? T.otraVersion : '');
     let explica = d.explica;
     if (d.goteo) {
       const g = d.goteo;
@@ -267,6 +352,10 @@
         codigo();
         const render = $('m-tools').firstChild;
         if (html) render.textContent = T.renderizado;
+        if (quieto.matches) {
+          medidor.textContent = `${num(bytes.length)} bytes · ${T.quieto}`;
+          return;
+        }
         const t0 = performance.now(), { trozo, pausa_ms, max_segundos } = d.goteo;
         cuerpo.textContent = '▋';
         reloj = setInterval(() => {
@@ -292,6 +381,7 @@
     turno++;
     para();
     modal.hidden = true;
+    $('todo').inert = false;
     marco.srcdoc = '';
     if (origen) origen.focus();
   }
