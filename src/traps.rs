@@ -20,10 +20,10 @@ use crate::{
     canary::{Issued, Secret},
     lock::Take,
     catalog::{self, Decoy, Context, Families, Reply},
-    store::{fingerprint, Huella, Store},
-    origin::{join, Origen},
+    store::{fingerprint, Fingerprint, Store},
+    origin::{join, Origin},
     patterns::{normalize, Pattern},
-    prompts::Copia,
+    prompts::Capture,
     log::{Event, Log},
 };
 
@@ -83,7 +83,7 @@ impl Default for Tarpit {
 
 struct Trap {
     name: String,
-    patron: Pattern,
+    pattern: Pattern,
     decoy: Decoy,
     tarpit: bool,
 }
@@ -93,9 +93,9 @@ pub struct Visit {
     method: Method,
     uri: String,
     path: String,
-    cab: HeaderMap,
+    headers: HeaderMap,
     query: Vec<u8>,
-    con_cuerpo: bool,
+    has_body: bool,
     key: Option<String>,
     pub has_canary: bool,
 }
@@ -104,38 +104,38 @@ impl Visit {
     /// Con cookie, clave o cuerpo, un 404 puede ser solo de esa petición: ni usa la caché ni la llena.
     fn is_any(&self) -> bool {
         self.key.is_none()
-            && !self.con_cuerpo
-            && !self.cab.contains_key(header::COOKIE)
-            && !self.cab.contains_key(header::AUTHORIZATION)
+            && !self.has_body
+            && !self.headers.contains_key(header::COOKIE)
+            && !self.headers.contains_key(header::AUTHORIZATION)
     }
 
-    fn partes(&self) -> [Vec<u8>; 3] {
-        let host = self.cab.get(header::HOST).map(|h| h.as_bytes()).unwrap_or_default();
+    fn parts(&self) -> [Vec<u8>; 3] {
+        let host = self.headers.get(header::HOST).map(|h| h.as_bytes()).unwrap_or_default();
         [self.method.as_str().into(), host.to_ascii_lowercase(), self.path.clone().into()]
     }
 
     /// Que una ruta exista vale para toda ella, con cualquier query.
-    fn como_viva(&self) -> Huella {
-        fingerprint(self.partes().iter().map(Vec::as_slice))
+    fn as_alive(&self) -> Fingerprint {
+        fingerprint(self.parts().iter().map(Vec::as_slice))
     }
 
     /// Que falte solo vale para otra petición igual: si no, un 404 provocado taparía la página real.
-    fn como_falta(&self) -> Huella {
-        let cambian = CAMBIAN_LA_RUTA.map(|n| join(&self.cab, n).unwrap_or_default().into_bytes());
-        let partes = self.partes();
-        fingerprint(partes.iter().chain([&self.query]).chain(&cambian).map(Vec::as_slice))
+    fn as_missing(&self) -> Fingerprint {
+        let cambian = CAMBIAN_LA_RUTA.map(|n| join(&self.headers, n).unwrap_or_default().into_bytes());
+        let parts = self.parts();
+        fingerprint(parts.iter().chain([&self.query]).chain(&cambian).map(Vec::as_slice))
     }
 }
 
 pub struct Traps {
-    lista: Vec<Trap>,
+    list: Vec<Trap>,
     /// Aparte, para que llenar una de 404 no haga olvidar las rutas que existen.
-    vivas: Mutex<Store>,
-    faltan: Mutex<Store>,
+    alive: Mutex<Store>,
+    missing: Mutex<Store>,
     tarpit: Tarpit,
-    plazas: Arc<Semaphore>,
+    slots: Arc<Semaphore>,
     secret: Secret,
-    entregas: Issued,
+    issued: Issued,
     /// Ruta de la pasarela falsa a la que apuntan los canarios.
     gateway: Option<&'static str>,
     /// Modo crédulo: con la clave-canario, 200 plausible en vez del 429 de cuota (apagado por defecto).
@@ -156,25 +156,25 @@ impl Traps {
     ) -> Result<Self, String> {
         let extras = extras.into_iter().map(|e| (e.path, e.decoy, e.tarpit));
         let catalog = families.traps().into_iter().map(|(r, c, t)| (r.to_string(), c, t));
-        let lista = extras
+        let list = extras
             .chain(catalog)
             .map(|(name, decoy, tarpit)| {
-                let patron = match Pattern::new(&name)? {
-                    Pattern::Exacto(r) => Pattern::Exacto(normalize(&r)),
-                    Pattern::Carpeta(r) => Pattern::Carpeta(normalize(&r) + "/"),
+                let pattern = match Pattern::new(&name)? {
+                    Pattern::Exact(r) => Pattern::Exact(normalize(&r)),
+                    Pattern::Folder(r) => Pattern::Folder(normalize(&r) + "/"),
                     re => re,
                 };
-                Ok(Trap { name, patron, decoy, tarpit })
+                Ok(Trap { name, pattern, decoy, tarpit })
             })
             .collect::<Result<Vec<_>, String>>()?;
         Ok(Self {
-            lista,
-            vivas: Mutex::new(Store::new(ALIVE, MAX_CACHE)),
-            faltan: Mutex::new(Store::new(Duration::from_secs(probe.cache_seconds), MAX_CACHE)),
-            plazas: Arc::new(Semaphore::new(tarpit.max_connections)),
+            list,
+            alive: Mutex::new(Store::new(ALIVE, MAX_CACHE)),
+            missing: Mutex::new(Store::new(Duration::from_secs(probe.cache_seconds), MAX_CACHE)),
+            slots: Arc::new(Semaphore::new(tarpit.max_connections)),
             tarpit,
             secret,
-            entregas: Issued::default(),
+            issued: Issued::default(),
             gateway: None,
             credulous: false,
             log,
@@ -183,26 +183,26 @@ impl Traps {
     }
 
     /// Enciende el modo crédulo (ver `Contexto::credulo`).
-    pub fn con_credulo(mut self, credulous: bool) -> Self {
+    pub fn with_credulous(mut self, credulous: bool) -> Self {
         self.credulous = credulous;
         self
     }
 
     /// Elige a dónde apuntan los canarios: una ruta que el muro atienda de verdad.
-    pub fn con_pasarela(mut self, allowed: impl Fn(&str) -> bool) -> Self {
+    pub fn with_gateway(mut self, allowed: impl Fn(&str) -> bool) -> Self {
         self.gateway = ["/llm/v1", "/litellm/v1", "/v1"].into_iter().find(|p| {
             let path = format!("{p}/chat/completions");
-            let trap = self.lista.iter().find(|t| t.patron.matches(&path));
-            trap.is_some_and(|t| t.decoy == Decoy::Pasarela) && !allowed(&path)
+            let trap = self.list.iter().find(|t| t.pattern.matches(&path));
+            trap.is_some_and(|t| t.decoy == Decoy::Gateway) && !allowed(&path)
         });
         self
     }
 
     /// Rutas exactas, para robots.txt.
-    pub fn exactas(&self) -> Vec<String> {
+    pub fn exact_paths(&self) -> Vec<String> {
         let mut v: Vec<String> = Vec::new();
-        for t in &self.lista {
-            if let Pattern::Exacto(r) = &t.patron {
+        for t in &self.list {
+            if let Pattern::Exact(r) = &t.pattern {
                 if !v.contains(r) {
                     v.push(r.clone());
                 }
@@ -213,13 +213,13 @@ impl Traps {
 
     #[cfg(test)]
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.lista.iter().map(|t| t.name.as_str())
+        self.list.iter().map(|t| t.name.as_str())
     }
 
     /// Posición de la trampa que casa con la ruta, si hay alguna.
     pub fn find(&self, path: &str) -> Option<usize> {
         let path = normalize(path);
-        self.lista.iter().position(|t| t.patron.matches(&path))
+        self.list.iter().position(|t| t.pattern.matches(&path))
     }
 
     pub fn visit(&self, url: &reqwest::Url, req: &Request) -> Visit {
@@ -229,8 +229,8 @@ impl Traps {
             uri: req.uri().to_string(),
             path: url.path().to_string(),
             query: url.query().unwrap_or_default().into(),
-            con_cuerpo: !req.body().is_end_stream(),
-            cab: req.headers().clone(),
+            has_body: !req.body().is_end_stream(),
+            headers: req.headers().clone(),
             has_canary: key.as_ref().is_some_and(|c| self.secret.is_canary(c)),
             key,
         }
@@ -238,24 +238,24 @@ impl Traps {
 
     /// Ya se sabe que da 404: no hace falta molestar al upstream.
     pub fn known_missing(&self, v: &Visit) -> bool {
-        let ahora = Instant::now();
+        let now = Instant::now();
         v.is_any()
-            && self.faltan.take().recuerda(&v.como_falta(), ahora)
-            && !self.vivas.take().recuerda(&v.como_viva(), ahora)
+            && self.missing.take().remembers(&v.as_missing(), now)
+            && !self.alive.take().remembers(&v.as_alive(), now)
     }
 
     /// Lo que ha contestado el upstream decide: solo hay cebo donde no hay nada.
     pub fn hits_decoy(&self, v: &Visit, status: StatusCode) -> bool {
-        let ahora = Instant::now();
+        let now = Instant::now();
         if status.is_server_error() {
             return false;
         }
         if matches!(status, StatusCode::NOT_FOUND | StatusCode::GONE) {
-            if self.vivas.take().recuerda(&v.como_viva(), ahora) {
+            if self.alive.take().remembers(&v.as_alive(), now) {
                 return false;
             }
             if v.is_any() {
-                self.faltan.take().record(v.como_falta(), ahora);
+                self.missing.take().record(v.as_missing(), now);
             }
             return true;
         }
@@ -268,31 +268,31 @@ impl Traps {
             || status.is_redirection()
             || matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
         {
-            self.vivas.take().record(v.como_viva(), ahora);
+            self.alive.take().record(v.as_alive(), now);
         }
         false
     }
 
     /// Es la pasarela falsa y no consta que la web tenga ahí una API de verdad.
     pub fn has_prompt(&self, trap: usize, v: &Visit) -> bool {
-        self.lista[trap].decoy == Decoy::Pasarela
-            && !self.vivas.take().recuerda(&v.como_viva(), Instant::now())
+        self.list[trap].decoy == Decoy::Gateway
+            && !self.alive.take().remembers(&v.as_alive(), Instant::now())
     }
 
-    pub fn respond(&self, trap: usize, v: &Visit, origin: &Origen, copy: Option<Copia>) -> Response {
-        let t = &self.lista[trap];
+    pub fn respond(&self, trap: usize, v: &Visit, origin: &Origin, copy: Option<Capture>) -> Response {
+        let t = &self.list[trap];
         let canary = t.decoy.has_canary().then(|| {
-            let ip = (!origin.dudosa && self.log.guarda_ips()).then_some(origin.ip);
-            self.entregas.para(&self.secret, ip, Instant::now())
+            let ip = (!origin.dubious && self.log.keeps_ips()).then_some(origin.ip);
+            self.issued.for_ip(&self.secret, ip, Instant::now())
         });
         let mut r = self.prepare(t.decoy, v, canary.as_deref().unwrap_or_default());
 
-        let text = |n: &str| join(&v.cab, n).map(|v| truncate(&v));
+        let text = |n: &str| join(&v.headers, n).map(|v| truncate(&v));
         let mut event = Event {
             time: chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false),
             ip: origin.ip.to_string(),
             ip_source: origin.source,
-            ip_verified: origin.verificada,
+            ip_verified: origin.verified,
             ip_connection: origin.connection.to_string(),
             cf_connecting_ip: text("cf-connecting-ip"),
             x_real_ip: text("x-real-ip"),
@@ -300,7 +300,7 @@ impl Traps {
             method: truncate(v.method.as_str()),
             host: text("host").unwrap_or_default(),
             x_forwarded_host: text("x-forwarded-host"),
-            path: truncate(&sin_valores(&v.uri)),
+            path: truncate(&without_values(&v.uri)),
             user_agent: text("user-agent").unwrap_or_default(),
             trap: t.name.clone(),
             // Con HEAD no viaja el cuerpo: nadie se ha llevado la clave.
@@ -308,11 +308,11 @@ impl Traps {
             presented_key: v
                 .key
                 .as_ref()
-                .map(|c| if v.has_canary { c.clone() } else { enmascara(c) }),
+                .map(|c| if v.has_canary { c.clone() } else { mask(c) }),
             canary_used: v.has_canary,
             status: r.status.as_u16(),
             prompt: None,
-            posicion: 0,
+            position: 0,
         };
         if let Some(c) = copy {
             c.save(&mut event);
@@ -323,12 +323,12 @@ impl Traps {
         }
 
         let largo = r.body.len();
-        let plaza = t
+        let slot = t
             .tarpit
-            .then(|| self.plazas.clone().try_acquire_owned().ok())
+            .then(|| self.slots.clone().try_acquire_owned().ok())
             .flatten();
-        let body = match plaza {
-            Some(p) => self.gotea(r.body.into(), p),
+        let body = match slot {
+            Some(p) => self.drip_body(r.body.into(), p),
             None => Body::from(r.body),
         };
         if !r.kind.is_empty() {
@@ -348,7 +348,7 @@ impl Traps {
     }
 
     fn prepare(&self, decoy: Decoy, v: &Visit, canary: &str) -> Reply {
-        let base = public_base(&v.cab);
+        let base = public_base(&v.headers);
         let api = match self.gateway {
             Some(p) => format!("{base}{p}"),
             None => "https://llm.internal/v1".into(),
@@ -359,9 +359,9 @@ impl Traps {
             base: &base,
             api: &api,
             path: &normalize(&v.path),
-            es_envio: v.method == Method::POST,
+            is_post: v.method == Method::POST,
             key: v.key.as_deref(),
-            cab: &v.cab,
+            headers: &v.headers,
             has_canary: v.has_canary,
             credulous: self.credulous,
         })
@@ -369,13 +369,13 @@ impl Traps {
 
     /// Vuelve a hacer la respuesta de un toque ya registrado, con la clave que se llevó ese bot. No se
     /// registra ni avisa. `None`: ya no existe esa trampa.
-    pub fn repite(&self, e: &Event) -> Option<(Reply, Option<Value>)> {
-        let t = self.lista.iter().find(|t| t.name == e.trap)?;
-        let entera = if e.path.starts_with('/') { format!("http://web{}", e.path) } else { e.path.clone() };
-        let path = reqwest::Url::parse(&entera).ok()?.path().to_string();
+    pub fn replay(&self, e: &Event) -> Option<(Reply, Option<Value>)> {
+        let t = self.list.iter().find(|t| t.name == e.trap)?;
+        let full = if e.path.starts_with('/') { format!("http://web{}", e.path) } else { e.path.clone() };
+        let path = reqwest::Url::parse(&full).ok()?.path().to_string();
         // De una clave ajena solo se guardan los extremos: se rellena para que OpenAI la enmascarase igual.
         let key = e.presented_key.as_ref().map(|c| match c.split_once('…') {
-            Some((ini, fin)) if !e.canary_used && !fin.is_empty() => format!("{ini}…………{}{fin}", "*".repeat(9)),
+            Some((ini, end)) if !e.canary_used && !end.is_empty() => format!("{ini}…………{}{end}", "*".repeat(9)),
             _ => c.clone(),
         });
         // El esquema no se guarda: de puertas afuera es https.
@@ -385,8 +385,8 @@ impl Traps {
             uri: e.path.clone(),
             path,
             query: Vec::new(),
-            con_cuerpo: false,
-            cab: headers(&e.host, if local { "http" } else { "https" }),
+            has_body: false,
+            headers: headers(&e.host, if local { "http" } else { "https" }),
             key,
             has_canary: e.canary_used,
         };
@@ -396,21 +396,21 @@ impl Traps {
 
     fn drip(&self) -> Value {
         let c = &self.tarpit;
-        json!({ "trozo": c.chunk_bytes.max(1), "pause_ms": c.pause_ms, "max_seconds": c.max_seconds })
+        json!({ "chunk": c.chunk_bytes.max(1), "pause_ms": c.pause_ms, "max_seconds": c.max_seconds })
     }
 
     /// Lo que recibiría un bot, para el panel: ni se registra ni avisa, y el canario no es de nadie.
     /// Sin trampa activa, lo que daría con su familia encendida. `None`: no está en el catálogo.
-    pub fn muestra(
+    pub fn preview(
         &self,
         trap: Option<usize>,
         method: &str,
         path: &str,
         host: &str,
-        con_canario: bool,
+        with_canary: bool,
     ) -> Option<(Reply, Option<Value>)> {
-        let (decoy, gotea) = match trap {
-            Some(i) => (self.lista[i].decoy, self.lista[i].tarpit),
+        let (decoy, drip_body) = match trap {
+            Some(i) => (self.list[i].decoy, self.list[i].tarpit),
             None => catalog::decoy_of(path)?,
         };
         let canary = self.secret.new_canary();
@@ -419,59 +419,59 @@ impl Traps {
             uri: path.into(),
             path: path.into(),
             query: Vec::new(),
-            con_cuerpo: false,
-            cab: headers(host, "https"),
-            key: con_canario.then(|| canary.clone()),
-            has_canary: con_canario,
+            has_body: false,
+            headers: headers(host, "https"),
+            key: with_canary.then(|| canary.clone()),
+            has_canary: with_canary,
         };
-        Some((self.prepare(decoy, &v, &canary), gotea.then(|| self.drip())))
+        Some((self.prepare(decoy, &v, &canary), drip_body.then(|| self.drip())))
     }
 
     /// Suelta el cuerpo a trocitos; la plaza se libera al acabar o si el cliente se va.
-    fn gotea(&self, body: Bytes, plaza: OwnedSemaphorePermit) -> Body {
-        let trozo = self.tarpit.chunk_bytes.max(1);
-        let pausa = Duration::from_millis(self.tarpit.pause_ms);
-        let fin = Instant::now() + Duration::from_secs(self.tarpit.max_seconds);
+    fn drip_body(&self, body: Bytes, slot: OwnedSemaphorePermit) -> Body {
+        let chunk = self.tarpit.chunk_bytes.max(1);
+        let pause = Duration::from_millis(self.tarpit.pause_ms);
+        let end = Instant::now() + Duration::from_secs(self.tarpit.max_seconds);
         Body::from_stream(stream::unfold(
-            (body, plaza),
-            move |(mut resto, plaza)| async move {
-                if resto.is_empty() {
+            (body, slot),
+            move |(mut rest, slot)| async move {
+                if rest.is_empty() {
                     return None;
                 }
-                tokio::time::sleep(pausa).await;
-                let n = if Instant::now() >= fin { resto.len() } else { trozo.min(resto.len()) };
-                let sale = resto.split_to(n);
-                Some((Ok::<_, std::io::Error>(sale), (resto, plaza)))
+                tokio::time::sleep(pause).await;
+                let n = if Instant::now() >= end { rest.len() } else { chunk.min(rest.len()) };
+                let out = rest.split_to(n);
+                Some((Ok::<_, std::io::Error>(out), (rest, slot)))
             },
         ))
     }
 }
 
-fn headers(host: &str, esquema: &'static str) -> HeaderMap {
-    let mut cab = HeaderMap::new();
+fn headers(host: &str, scheme: &'static str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
     if let Ok(h) = HeaderValue::from_str(host) {
-        cab.insert(header::HOST, h);
+        headers.insert(header::HOST, h);
     }
-    cab.insert("x-forwarded-proto", HeaderValue::from_static(esquema));
-    cab
+    headers.insert("x-forwarded-proto", HeaderValue::from_static(scheme));
+    headers
 }
 
 /// La web tal como la pidió el visitante, para que el cebo lo lleve a la pasarela falsa.
-fn public_base(cab: &HeaderMap) -> String {
-    let host = cab
+fn public_base(headers: &HeaderMap) -> String {
+    let host = headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .filter(|h| h.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)))
         .unwrap_or("app.internal");
-    let https = join(cab, "x-forwarded-proto").is_some_and(|p| p.starts_with("https"));
+    let https = join(headers, "x-forwarded-proto").is_some_and(|p| p.starts_with("https"));
     format!("{}://{host}", if https { "https" } else { "http" })
 }
 
 /// La query sin los valores, que pueden ser datos de alguien: quedan los nombres de los parámetros.
-fn sin_valores(uri: &str) -> String {
+fn without_values(uri: &str) -> String {
     let Some((path, query)) = uri.split_once('?') else { return uri.into() };
     let name = |n: &str| n.len() <= 40 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.[]".contains(&b));
-    let partes: Vec<String> = query
+    let parts: Vec<String> = query
         .split('&')
         .map(|p| match p.split_once('=') {
             Some((n, "")) if name(n) => format!("{n}="),
@@ -480,7 +480,7 @@ fn sin_valores(uri: &str) -> String {
             _ => "…".into(),
         })
         .collect();
-    format!("{path}?{}", partes.join("&"))
+    format!("{path}?{}", parts.join("&"))
 }
 
 fn truncate(s: &str) -> String {
@@ -489,8 +489,8 @@ fn truncate(s: &str) -> String {
 
 /// Las tres cabeceras habituales para mandar una clave de API, y, si no, la query
 /// (`?api_key=…` o `?key=…`): algunos clientes meten la clave en la URL (G12).
-fn presented_key(cab: &HeaderMap, query: Option<&str>) -> Option<String> {
-    let value = |n: &str| cab.get(n)?.to_str().ok().map(str::trim);
+fn presented_key(headers: &HeaderMap, query: Option<&str>) -> Option<String> {
+    let value = |n: &str| headers.get(n)?.to_str().ok().map(str::trim);
     let bearer = value("authorization").and_then(|v| {
         let (kind, key) = v.split_once(' ')?;
         kind.eq_ignore_ascii_case("bearer").then(|| key.trim())
@@ -512,13 +512,13 @@ fn key_in_query(query: &str) -> Option<String> {
 }
 
 /// Puede ser la clave real de un tercero: no se guarda entera.
-pub fn enmascara(key: &str) -> String {
+pub fn mask(key: &str) -> String {
     let n = key.chars().count();
     if n < 16 {
         return "…".into();
     }
-    let fin: String = key.chars().skip(n - 4).collect();
-    format!("{}…{fin}", key.chars().take(3).collect::<String>())
+    let end: String = key.chars().skip(n - 4).collect();
+    format!("{}…{end}", key.chars().take(3).collect::<String>())
 }
 
 #[cfg(test)]
@@ -537,10 +537,10 @@ mod tests {
 
     #[test]
     fn clave_presentada_prefiere_la_cabecera_y_si_no_cae_a_la_query() {
-        let mut cab = HeaderMap::new();
-        cab.insert("authorization", "Bearer sk-de-cabecera".parse().unwrap());
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", "Bearer sk-de-cabecera".parse().unwrap());
         // Con cabecera, se usa la cabecera aunque la query traiga otra.
-        assert_eq!(presented_key(&cab, Some("api_key=sk-de-query")).as_deref(), Some("sk-de-cabecera"));
+        assert_eq!(presented_key(&headers, Some("api_key=sk-de-query")).as_deref(), Some("sk-de-cabecera"));
         // Sin cabecera, se usa la de la query.
         assert_eq!(presented_key(&HeaderMap::new(), Some("api_key=sk-de-query")).as_deref(), Some("sk-de-query"));
         // Sin ninguna de las dos, nada.

@@ -144,58 +144,58 @@ async fn main() {
 
 /// `var`: las variables de entorno.
 fn config(var: impl Fn(&str) -> Option<String>) -> Result<(Config, settings::Provenance), Error> {
-    let elegido = var("CANARYWALL_CONFIG");
-    let file = elegido.as_deref().unwrap_or("canarywall.toml");
+    let chosen = var("CANARYWALL_CONFIG");
+    let file = chosen.as_deref().unwrap_or("canarywall.toml");
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
         // Sin fichero valen los valores por defecto, salvo que se pidiera uno concreto.
-        Err(e) if elegido.is_none() && e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) if chosen.is_none() && e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{file}: {e}").into()),
     };
     let mut cfg: Config = toml::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
-    let mut de = settings::Provenance::new(file, &toml::from_str(&text)?);
+    let mut prov = settings::Provenance::new(file, &toml::from_str(&text)?);
     if let Some(u) = var("CANARYWALL_UPSTREAM") {
-        de.variable("upstream", "CANARYWALL_UPSTREAM");
+        prov.variable("upstream", "CANARYWALL_UPSTREAM");
         cfg.upstream = u;
     }
     if let Some(w) = var("CANARYWALL_ALERT_WEBHOOK") {
-        de.variable("alert.webhook", "CANARYWALL_ALERT_WEBHOOK");
+        prov.variable("alert.webhook", "CANARYWALL_ALERT_WEBHOOK");
         cfg.alert.webhook = Some(w);
     }
     if let Some(d) = var("CANARYWALL_DATA_DAYS") {
-        de.variable("log.personal_data_days", "CANARYWALL_DATA_DAYS");
+        prov.variable("log.personal_data_days", "CANARYWALL_DATA_DAYS");
         cfg.log.personal_data_days =
             d.parse().map_err(|e| format!("CANARYWALL_DATA_DAYS: {e}"))?;
     }
     if let Some(c) = var("CANARYWALL_CAPTURE_PROMPTS") {
-        de.variable("capture.prompts", "CANARYWALL_CAPTURE_PROMPTS");
-        cfg.capture.prompts = c.trim().parse().map_err(|_| "CANARYWALL_CAPTURE_PROMPTS: true o false")?;
+        prov.variable("capture.prompts", "CANARYWALL_CAPTURE_PROMPTS");
+        cfg.capture.prompts = c.trim().parse().map_err(|_| "CANARYWALL_CAPTURE_PROMPTS: true or false")?;
     }
     cfg.capture.validate()?;
     // Muchas plataformas dicen en PORT dónde escuchar; la IP sigue siendo la de la config.
     if let Some(p) = var("PORT") {
-        de.variable("listen", "PORT");
+        prov.variable("listen", "PORT");
         cfg.listen.set_port(p.parse().map_err(|e| format!("PORT: {e}"))?);
     }
     if cfg.upstream.is_empty() {
-        return Err("falta `upstream` (o CANARYWALL_UPSTREAM): la URL de la web que va detrás".into());
+        return Err("missing `upstream` (or CANARYWALL_UPSTREAM): the URL of the site behind it".into());
     }
     if !cfg.panel.ip().is_loopback() {
-        return Err("`panel` tiene que escuchar en loopback".into());
+        return Err("`panel` must listen on loopback".into());
     }
     // Este lo lee `canario::Secreto::carga`.
     if var("CANARYWALL_SECRET").is_some() {
-        de.variable("secret", "CANARYWALL_SECRET");
+        prov.variable("secret", "CANARYWALL_SECRET");
     }
     if let Some(s) = var("CANARYWALL_ORIGIN_SECRET") {
-        de.variable("origin.secret", "CANARYWALL_ORIGIN_SECRET");
+        prov.variable("origin.secret", "CANARYWALL_ORIGIN_SECRET");
         cfg.origin.secret = Some(s);
     }
     cfg.origin.validate()?;
     if cfg.origin.secret.is_none() && !cfg.ratelimit.verified_bot_header.is_empty() {
-        eprintln!("límite por IP: sin CANARYWALL_ORIGIN_SECRET no se exime a los bots verificados.");
+        eprintln!("IP rate limit: without CANARYWALL_ORIGIN_SECRET, verified bots are not exempted.");
     }
-    Ok((cfg, de))
+    Ok((cfg, prov))
 }
 
 fn allowed(p: &Allowed) -> Result<Vec<Pattern>, String> {
@@ -211,8 +211,8 @@ fn build(cfg: Config, provenance: settings::Provenance) -> Result<(Arc<Wall>, Ar
 
     let client = proxy::client()?;
     let secret = canary::Secret::load(&cfg.secret)?;
-    let dias = cfg.log.personal_data_days;
-    let prompts = Arc::new(prompts::Prompts::new(cfg.capture, dias, secret.clone()));
+    let days = cfg.log.personal_data_days;
+    let prompts = Arc::new(prompts::Prompts::new(cfg.capture, days, secret.clone()));
     let log = Arc::new(log::Log::new(cfg.log));
     let traps = traps::Traps::new(
         &cfg.decoys,
@@ -223,9 +223,9 @@ fn build(cfg: Config, provenance: settings::Provenance) -> Result<(Arc<Wall>, Ar
         log.clone(),
         alert::Alert::new(cfg.alert, client.clone()),
     )?
-    .con_pasarela(is_allowed)
-    .con_credulo(cfg.credulous);
-    let in_robots = traps.exactas().into_iter().filter(|r| !is_allowed(r)).collect();
+    .with_gateway(is_allowed)
+    .with_credulous(cfg.credulous);
+    let in_robots = traps.exact_paths().into_iter().filter(|r| !is_allowed(r)).collect();
     let wall = Arc::new(Wall {
         settings,
         robots: robots::Robots::new(cfg.robots, in_robots),
@@ -245,10 +245,10 @@ async fn start() -> Result<(), Error> {
     let server = std::mem::take(&mut cfg.server);
     let (wall, log) = build(cfg, provenance)?;
 
-    let l_publico = tokio::net::TcpListener::bind(listen).await?;
+    let l_public = tokio::net::TcpListener::bind(listen).await?;
     let l_panel = tokio::net::TcpListener::bind(panel).await?;
-    eprintln!("canarywall en http://{listen} -> {upstream}");
-    eprintln!("panel en http://{panel}/panel");
+    eprintln!("canarywall on http://{listen} -> {upstream}");
+    eprintln!("panel on http://{panel}/panel");
 
     let m = wall.clone();
     tokio::spawn(async move { m.proxy.probe_fingerprint().await });
@@ -257,11 +257,11 @@ async fn start() -> Result<(), Error> {
     tokio::spawn(wall.prompts.clone().expire());
 
     tokio::spawn(axum::serve(l_panel, panel::paths(wall.clone(), log)).into_future());
-    server::serve(l_publico, publico(wall), &server, shutdown()).await;
+    server::serve(l_public, public_router(wall), &server, shutdown()).await;
     Ok(())
 }
 
-fn publico(wall: Arc<Wall>) -> Router {
+fn public_router(wall: Arc<Wall>) -> Router {
     Router::new().fallback(handle).with_state(wall)
 }
 

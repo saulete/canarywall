@@ -21,12 +21,12 @@
     quien: (n, h, ip) => `${n === 1 ? 'Alguien usó un canary' : 'La última vez, alguien usó un canary'} (${h})${ip && ` desde ${ip}`}. No abre nada real; su único efecto es disparar esta alert.`,
     calma: 'Nadie ha usado una key falsa en las últimas 24 h',
     calma2: 'Los bots pueden tocar trampas y llevarse claves; el aviso salta cuando alguien intenta usar una.',
-    ninguna: 'Todavía ninguna.', nadieUso: 'Nadie ha usado una key falsa.', nadieCayo: 'Todavía no ha caído nadie.',
+    none: 'Todavía ninguna.', nadieUso: 'Nadie ha usado una key falsa.', nadieCayo: 'Todavía no ha caído nadie.',
     mostrando: (n, total) => `Mostrando ${n} de ${total}`, hay: (n) => ` (los más recientes de ${n})`,
     mas: 'Ver más', noHayMas: 'No hay más', usoClave: 'usó una key falsa', sinIp: 'IP borrada', sinEstado: '—',
     visita: (h, ip, con, ua) => `Toque de las ${h} · ${ip} (${con})${ua && ` · ${ua}`}`,
     head: '(sin body: el bot pidió solo las cabeceras, con HEAD)', 304: '(sin body: el bot ya tenía el file y el muro le dijo que no había cambiado)',
-    vacio: '(sin body: la respuesta va vacía)', sinCuerpo: 'sin body',
+    empty: '(sin body: la respuesta va vacía)', sinCuerpo: 'sin body',
     goteoVisto: ' No queda registrado si el bot esperó hasta el final.', otraVersion: ' El muro ha cambiado desde entonces: lo que recibió pudo ser algo distinto.',
     yaNo: 'Este hit ya no está en el log. Recarga la página.', quieto: 'movimiento reducido: se muestra entera',
     nToques: (n) => `${n} ${n === 1 ? 'hit' : 'hits'}`,
@@ -34,12 +34,12 @@
     sinToques: 'Cada barra es una time. Sin hits en las últimas 24 horas.',
     cargando: 'Cargando respuesta…', fallo: 'No se ha podido pedir la respuesta. ¿Sigue abierto el túnel?',
     falloDatos: 'No se han podido cargar los data. ¿Sigue abierto el túnel? Recarga la página.',
-    sinTipo: 'sin kind', apagada: ' Este decoy está inactive: el bot no recibe esto, sino lo que diga la web, y no cuenta como hit.',
-    permitida: ' Este decoy está inactive: la path está permitida, pasa siempre a la web y no cuenta como hit.',
+    sinTipo: 'sin kind', off: ' Este decoy está inactive: el bot no recibe esto, sino lo que diga la web, y no cuenta como hit.',
+    allowed: ' Este decoy está inactive: la path está permitida, pasa siempre a la web y no cuenta como hit.',
     goteo: (b, s, total) => ` Se entrega a gotas (tarpit): ${b} bytes cada ${s} s, para que el escáner pierda el tiempo. Este tarda unos ${total} s.`,
-    capture: (n, where) => (n ? 'La capture está apagada; estos son de antes.' : 'La capture está apagada: no se guarda nada de lo que escriben.') + ` Se enciende en ${where}.`,
+    capture: (n, where) => (n ? 'La capture está apagada; estos son de antes.' : 'La capture está off: no se guarda nada de lo que escriben.') + ` Se enciende en ${where}.`,
     capturando: 'La capture está encendida.', sinPrompts: 'Todavía nadie ha escrito nada.', sinModelo: 'sin model', loQueEnvio: 'Ver lo que escribió',
-    claves: { canary: 'canary', ajena: 'ajena', ninguna: 'ninguna' }, conClave: { canary: 'con un canary nuestro', ajena: 'con una key ajena', ninguna: 'sin key' },
+    claves: { canary: 'canary', foreign: 'ajena', none: 'ninguna' }, conClave: { canary: 'con un canary nuestro', foreign: 'con una key ajena', none: 'sin key' },
     nMensajes: (n) => `${n} ${n === 1 ? 'mensaje' : 'messages'}`, omitidos: (n) => `[… ${n} ${n === 1 ? 'mensaje' : 'messages'} sin guardar …]`,
     roles: { system: 'sistema', user: 'usuario', assistant: 'asistente', tool: 'herramienta', '': 'body sin interpretar' },
     herramientas: (h) => `Herramientas que ofrecía: ${h.join(', ')}.`, topeTokens: (n) => `máx. ${n} tokens`,
@@ -59,12 +59,12 @@
     quien: (n, h, ip) => `${n === 1 ? 'Someone used a canary' : 'Last time, someone used a canary'} (${h})${ip && ` from ${ip}`}. It opens nothing real; its only effect is to fire this alert.`,
     calma: 'Nobody has used a fake key in the last 24 h',
     calma2: 'Bots may touch traps and take keys; the warning fires when someone tries to use one.',
-    ninguna: 'None yet.', nadieUso: 'Nobody has used a fake key.', nadieCayo: 'Nobody has fallen for it yet.',
+    none: 'None yet.', nadieUso: 'Nobody has used a fake key.', nadieCayo: 'Nobody has fallen for it yet.',
     mostrando: (n, total) => `Showing ${n} of ${total}`, hay: (n) => ` (the most recent of ${n})`,
     mas: 'Show more', noHayMas: 'No more', usoClave: 'used a fake key', sinIp: 'IP deleted', sinEstado: '—',
     visita: (h, ip, con, ua) => `Hit at ${h} · ${ip} (${con})${ua && ` · ${ua}`}`,
     head: '(no body: the bot asked for the headers only, with HEAD)', 304: '(no body: the bot already had the file and the wall said it had not changed)',
-    vacio: '(no body: the response is empty)', sinCuerpo: 'no body',
+    empty: '(no body: the response is empty)', sinCuerpo: 'no body',
     goteoVisto: ' There is no record of whether the bot waited to the end.', otraVersion: ' The wall has changed since then: what the bot got may have been different.',
     yaNo: 'This hit is no longer in the log. Reload the page.', quieto: 'reduced motion: shown whole',
     nToques: (n) => `${n} ${n === 1 ? 'hit' : 'hits'}`,
@@ -72,12 +72,12 @@
     sinToques: 'Each bar is one hour. No hits in the last 24 hours.',
     cargando: 'Loading response…', fallo: 'Could not fetch the response. Is the tunnel still open?',
     falloDatos: 'Could not load the data. Is the tunnel still open? Reload the page.',
-    sinTipo: 'no type', apagada: ' This decoy is inactive: the bot doesn’t get this but whatever the site says, and it is not a hit.',
-    permitida: ' This decoy is inactive: the route is allowed, always goes to the site and is not a hit.',
+    sinTipo: 'no type', off: ' This decoy is inactive: the bot doesn’t get this but whatever the site says, and it is not a hit.',
+    allowed: ' This decoy is inactive: the route is allowed, always goes to the site and is not a hit.',
     goteo: (b, s, total) => ` Served as a drip (tarpit): ${b} bytes every ${s} s, to waste the scanner's time. This one takes about ${total} s.`,
     capture: (n, where) => (n ? 'Capture is off; these are from before.' : 'Capture is off: nothing they write is stored.') + ` Turn it on in ${where}.`,
     capturando: 'Capture is on.', sinPrompts: 'Nobody has written anything yet.', sinModelo: 'no model', loQueEnvio: 'See what it wrote',
-    claves: { canary: 'canary', ajena: 'foreign', ninguna: 'none' }, conClave: { canary: 'with one of our canaries', ajena: "with someone else's key", ninguna: 'no key' },
+    claves: { canary: 'canary', foreign: 'foreign', none: 'none' }, conClave: { canary: 'with one of our canaries', foreign: "with someone else's key", none: 'no key' },
     nMensajes: (n) => `${n} ${n === 1 ? 'message' : 'messages'}`, omitidos: (n) => `[… ${n} ${n === 1 ? 'message' : 'messages'} not stored …]`,
     roles: { '': 'unparsed body' },
     herramientas: (h) => `Tools it offered: ${h.join(', ')}.`, topeTokens: (n) => `max ${n} tokens`,
@@ -140,36 +140,36 @@
   }
 
   function pinta(d) {
-    $('actualizado').textContent = T.actualizado(time(new Date()), d.desde && time(d.desde));
+    $('actualizado').textContent = T.actualizado(time(new Date()), d.since && time(d.since));
 
     const [ico, ttl, sub] = [...$('aviso').querySelectorAll('.ico, .ttl, .sub')];
-    const usado = d.usos_24h > 0;
+    const usado = d.uses_24h > 0;
     $('aviso').className = usado ? 'banner' : 'banner calm';
     $('aviso').hidden = false;
     ico.textContent = usado ? '⚠' : '✓';
     if (usado) {
-      const u = d.usados[0];
-      ttl.textContent = T.usadas(d.usos_24h);
-      sub.textContent = T.quien(d.usos_24h, time(u.time), u.ip);
+      const u = d.used[0];
+      ttl.textContent = T.usadas(d.uses_24h);
+      sub.textContent = T.quien(d.uses_24h, time(u.time), u.ip);
     } else {
       ttl.textContent = T.calma;
       sub.textContent = T.calma2;
     }
 
     $('hits').textContent = num(d.hits);
-    $('entregados').textContent = num(d.entregados);
+    $('entregados').textContent = num(d.delivered);
     $('uses').textContent = num(d.uses);
     $('uses').classList.toggle('alert', d.uses > 0);
-    $('ips-distintas').textContent = num(d.ips_distintas);
+    $('ips-distintas').textContent = num(d.distinct_ips);
 
-    grafico(d.horas);
+    grafico(d.hours);
 
-    tabla('trampas', [T.path, T.hits], d.trampas.map(([r, n]) => [['mono', r], ['num', num(n)]]), T.ninguna);
+    tabla('trampas', [T.path, T.hits], d.traps.map(([r, n]) => [['mono', r], ['num', num(n)]]), T.none);
     tabla('ips', ['IP', T.hits, T.verificada],
-      d.ips.map((i) => [['mono ip', i.ip], ['num', num(i.hits)], ['', pastilla(i.verificada, T.si, T.no)]]), T.ninguna);
+      d.ips.map((i) => [['mono ip', i.ip], ['num', num(i.hits)], ['', pastilla(i.verified, T.si, T.no)]]), T.none);
     $('tarjeta-usados').classList.toggle('alert', d.uses > 0);
     tabla('usados', [T.time, 'IP', T.key, T.mordio],
-      d.usados.map((u) => [['mono time', time(u.time, true)], ['mono ip', u.ip], ['mono used', u.key || ''], ['mono', u.path]]),
+      d.used.map((u) => [['mono time', time(u.time, true)], ['mono ip', u.ip], ['mono used', u.key || ''], ['mono', u.path]]),
       T.nadieUso);
     lista(d.latest, d.hits);
   }
@@ -179,7 +179,7 @@
     const mas = $('mas');
     let siguiente = null, vistos = 0;
     const anade = (p) => {
-      siguiente = p.siguiente;
+      siguiente = p.next;
       vistos += p.rows.length;
       $('latest').append(...p.rows.map(fila));
       const total = siguiente === null ? vistos : Math.max(vistos, primera.total);
@@ -191,24 +191,24 @@
     if (!primera.total) return $('latest').replaceChildren(crea('div', 'vacio', T.nadieCayo));
     $('latest').replaceChildren();
     anade(primera);
-    mas.hidden = primera.siguiente === null;
+    mas.hidden = primera.next === null;
     let pidiendo = false;
     mas.addEventListener('click', async () => {
       if (siguiente === null || pidiendo) return;
       pidiendo = true;
-      try { anade(await pide(`/panel/hits?antes=${siguiente}`)); } catch { $('cuantos').textContent = T.falloDatos; }
+      try { anade(await pide(`/panel/hits?before=${siguiente}`)); } catch { $('cuantos').textContent = T.falloDatos; }
       pidiendo = false;
     });
   }
 
-  const connection = (u) => (u.verificada ? 'Cloudflare' : T.directa);
+  const connection = (u) => (u.verified ? 'Cloudflare' : T.directa);
 
   function fila(u) {
     const b = crea('button', 'row hit');
     b.setAttribute('aria-haspopup', 'dialog');
-    const con = crea('span', 'conn'), path = crea('span', u.usado ? 'route used' : 'route', u.path), fin = crea('span', 'fin');
-    con.append(pastilla(u.verificada, 'Cloudflare', T.directa));
-    if (u.usado) path.append(' ', crea('span', 'marca', T.usoClave));
+    const con = crea('span', 'conn'), path = crea('span', u.used ? 'route used' : 'route', u.path), fin = crea('span', 'fin');
+    con.append(pastilla(u.verified, 'Cloudflare', T.directa));
+    if (u.used) path.append(' ', crea('span', 'marca', T.usoClave));
     fin.append(crea('span', claseEstado(u.status), u.status || T.sinEstado), ' ', crea('span', 'go', T.ver));
     const piezas = [crea('span', 'time', time(u.time, true)), crea('span', 'ip', u.ip || T.sinIp), con,
       crea('span', 'method', u.method), path, crea('span', 'ua', u.browser), fin];
@@ -244,7 +244,7 @@
     const key = crea('span', 'key');
     key.append(crea('span', p.key === 'canary' ? 'st warn' : 'st', T.claves[p.key]));
     const piezas = [crea('span', 'time', time(p.time, true)), crea('span', 'ip', p.ip), crea('span', 'model', p.model || '—'),
-      crea('span', 'text', p.formato === 'comprimido' ? T.comprimido : p.text || T.sinTexto), crea('span', 'cuenta', p.messages), key];
+      crea('span', 'text', p.format === 'compressed' ? T.comprimido : p.text || T.sinTexto), crea('span', 'cuenta', p.messages), key];
     for (const x of piezas) b.append(x, ' ');
     b.addEventListener('click', () => abrePrompt(p.id, b));
     return b;
@@ -253,7 +253,7 @@
   function mensaje(m) {
     const c = crea('div', 'msj');
     c.append(crea('div', 'role', Object.hasOwn(T.roles, m.role) ? T.roles[m.role] : m.role), crea('pre', '', m.text || T.sinTexto));
-    return m.omitidos ? [crea('div', 'omitidos', T.omitidos(m.omitidos)), c] : [c];
+    return m.omitted ? [crea('div', 'omitidos', T.omitidos(m.omitted)), c] : [c];
   }
 
   async function abrePrompt(id, boton) {
@@ -270,13 +270,13 @@
     if (mio !== turno) return;
     $('m-title').textContent = `POST ${p.path}`;
     $('m-visita').hidden = false;
-    $('m-visita').textContent = T.visita(time(p.time, true), p.ip || T.sinIp, connection({ verificada: p.ip_verified }), p.user_agent);
+    $('m-visita').textContent = T.visita(time(p.time, true), p.ip || T.sinIp, connection({ verified: p.ip_verified }), p.user_agent);
     $('m-kind').textContent = p.model || T.sinModelo;
-    $('m-ctx').textContent = [p.formato === 'messages' && T.nMensajes(p.n_mensajes), `${num(p.bytes)} bytes`, T.conClave[p.key],
+    $('m-ctx').textContent = [p.format === 'messages' && T.nMensajes(p.n_messages), `${num(p.bytes)} bytes`, T.conClave[p.key],
       p.stream && 'stream', p.max_tokens && T.topeTokens(num(p.max_tokens))].filter(Boolean).join(' · ');
-    $('m-explain').textContent = p.herramientas.length ? T.herramientas(p.herramientas) : '';
-    $('m-note').textContent = ((p.cortado ? T.cortado : '') + (p.recortado ? T.recortado : '')).trim();
-    if (p.formato === 'comprimido') { body.textContent = T.comprimido; return; }
+    $('m-explain').textContent = p.tools.length ? T.herramientas(p.tools) : '';
+    $('m-note').textContent = ((p.truncated ? T.cortado : '') + (p.trimmed ? T.recortado : '')).trim();
+    if (p.format === 'compressed') { body.textContent = T.comprimido; return; }
     body.hidden = true;
     chat.hidden = false;
     chat.replaceChildren(...p.messages.flatMap(mensaje));
@@ -285,7 +285,7 @@
   function grafico(horas) {
     const svg = $('chart'), tip = $('tip');
     const max = Math.max(1, ...horas.map((h) => h.hits));
-    const locales = horas.map((h) => new Date(h.inicio * 1000).getHours());
+    const locales = horas.map((h) => new Date(h.start * 1000).getHours());
     const el = (n, a) => {
       const e = document.createElementNS('http://www.w3.org/2000/svg', n);
       for (const k in a) e.setAttribute(k, a[k]);
@@ -343,7 +343,7 @@
   const claseEstado = (n) => (n === 200 ? 'st ok2' : n === 429 ? 'st warn' : 'st');
 
   function decoys(d) {
-    $('activos').textContent = T.cuantosActivos(d.activos, d.total);
+    $('activos').textContent = T.cuantosActivos(d.active, d.total);
     const caja = $('decoys');
     caja.replaceChildren();
     for (const g of d.groups) {
@@ -353,7 +353,7 @@
       for (const c of g.decoys) {
         const b = crea('button', c.inactive ? 'row apagado' : 'row');
         b.setAttribute('aria-haspopup', 'dialog');
-        const piezas = [crea('span', 'route', `${c.method} ${c.path}`), crea('span', 'what', c.que + (c.gotea ? ` · ${T.gotas}` : '')),
+        const piezas = [crea('span', 'route', `${c.method} ${c.path}`), crea('span', 'what', c.what + (c.drips ? ` · ${T.gotas}` : '')),
           activo(!c.inactive), crea('span', claseEstado(c.status), c.status), crea('span', 'go', T.ver)];
         for (const p of piezas) b.append(p, ' ');
         b.addEventListener('click', () => abre(`${c.method} ${c.path}`, `/panel/decoy?lang=${T.lang}&id=${encodeURIComponent(c.id)}`, b));
@@ -484,18 +484,18 @@
     if (mio !== turno) return;
 
     const bytes = Uint8Array.from(atob(d.body), (x) => x.charCodeAt(0));
-    const zip = !d.sin_cuerpo && d.kind === 'application/zip', html = !d.sin_cuerpo && d.kind.startsWith('text/html');
-    const text = d.sin_cuerpo ? T[d.sin_cuerpo] : zip ? abreZip(bytes) : new TextDecoder().decode(bytes);
+    const zip = !d.no_body && d.kind === 'application/zip', html = !d.no_body && d.kind.startsWith('text/html');
+    const text = d.no_body ? T[d.no_body] : zip ? abreZip(bytes) : new TextDecoder().decode(bytes);
     $('m-kind').textContent = d.kind.split(';')[0] || T.sinTipo;
-    $('m-ctx').textContent = `${d.status} · ${d.que}` + (d.goteo ? ` · ${T.gotas} (tarpit)` : '')
-      + (d.inactive ? ` · ${T.inactive}` : '') + (d.sin_cuerpo ? ` · ${T.sinCuerpo}` : '');
-    $('m-note').textContent = d.nota + (d.inactive ? T[d.inactive] : '') + (hit && d.goteo ? T.goteoVisto : '')
-      + (d.otra_version ? T.otraVersion : '');
-    let explica = d.explica;
-    if (d.goteo) {
-      const g = d.goteo;
-      const total = Math.min(Math.ceil(bytes.length / g.trozo) * g.pause_ms / 1000, g.max_seconds);
-      explica += T.goteo(g.trozo, decimal(g.pause_ms / 1000), Math.round(total));
+    $('m-ctx').textContent = `${d.status} · ${d.what}` + (d.drip ? ` · ${T.gotas} (tarpit)` : '')
+      + (d.inactive ? ` · ${T.inactive}` : '') + (d.no_body ? ` · ${T.sinCuerpo}` : '');
+    $('m-note').textContent = d.note + (d.inactive ? T[d.inactive] : '') + (hit && d.drip ? T.goteoVisto : '')
+      + (d.other_version ? T.otraVersion : '');
+    let explica = d.explains;
+    if (d.drip) {
+      const g = d.drip;
+      const total = Math.min(Math.ceil(bytes.length / g.chunk) * g.pause_ms / 1000, g.max_seconds);
+      explica += T.goteo(g.chunk, decimal(g.pause_ms / 1000), Math.round(total));
     }
     $('m-explain').textContent = explica;
 
@@ -515,7 +515,7 @@
       b.addEventListener('click', () => abrePrompt(hit.prompt, boton));
       $('m-tools').append(b);
     }
-    if (d.goteo) {
+    if (d.drip) {
       const b = crea('button', 'tool', T.reproducir), entera = crea('button', 'tool', T.entera);
       const medidor = crea('span', 'meter');
       const gotea = () => {
@@ -526,12 +526,12 @@
           medidor.textContent = `${num(bytes.length)} bytes · ${T.quieto}`;
           return;
         }
-        const t0 = performance.now(), { trozo, pause_ms, max_seconds } = d.goteo;
+        const t0 = performance.now(), { chunk, pause_ms, max_seconds } = d.drip;
         body.textContent = '▋';
         reloj = setInterval(() => {
           const s = (performance.now() - t0) / 1000;
           // Como el muro: un trozo por pausa y, agotado el tiempo, el resto de golpe.
-          const n = s >= max_seconds ? bytes.length : Math.min(bytes.length, Math.floor(s * 1000 / pause_ms) * trozo);
+          const n = s >= max_seconds ? bytes.length : Math.min(bytes.length, Math.floor(s * 1000 / pause_ms) * chunk);
           const fin = n >= bytes.length;
           const visto = zip ? text.slice(0, Math.floor(text.length * n / bytes.length)) : new TextDecoder().decode(bytes.subarray(0, n));
           body.textContent = fin ? text : visto + '▋';

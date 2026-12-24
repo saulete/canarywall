@@ -30,10 +30,10 @@ use tokio::{
 };
 
 /// Al parar, lo que se espera a las peticiones en curso.
-const GRACIA: Duration = Duration::from_secs(20);
+const GRACE: Duration = Duration::from_secs(20);
 /// Lo que se espera a un visitante que no recoge la respuesta.
-const SIN_LEER: Duration = Duration::from_secs(60);
-const MAX_CABECERAS: usize = 64 * 1024;
+const NO_READ: Duration = Duration::from_secs(60);
+const MAX_HEADERS: usize = 64 * 1024;
 
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -52,67 +52,67 @@ impl Default for Config {
 }
 
 pub async fn serve(l: TcpListener, paths: Router, cfg: &Config, shutdown: impl Future<Output = ()>) {
-    let espera = Some(cfg.headers_timeout_seconds).filter(|s| *s > 0).map(Duration::from_secs);
+    let wait = Some(cfg.headers_timeout_seconds).filter(|s| *s > 0).map(Duration::from_secs);
     let mut http = http1::Builder::new();
-    http.timer(TokioTimer::new()).header_read_timeout(espera).max_header_size(MAX_CABECERAS);
+    http.timer(TokioTimer::new()).header_read_timeout(wait).max_header_size(MAX_HEADERS);
     let max = if cfg.max_connections == 0 { usize::MAX } else { cfg.max_connections };
-    let plazas = Arc::new(Semaphore::new(max.min(Semaphore::MAX_PERMITS)));
-    let en_curso = GracefulShutdown::new();
+    let slots = Arc::new(Semaphore::new(max.min(Semaphore::MAX_PERMITS)));
+    let in_flight = GracefulShutdown::new();
     let paths = TowerToHyperService::new(paths);
 
-    let acepta = async {
+    let accept_loop = async {
         loop {
-            let Ok(plaza) = plazas.clone().acquire_owned().await else { return };
+            let Ok(slot) = slots.clone().acquire_owned().await else { return };
             let (tcp, visitor) = match l.accept().await {
                 Ok(x) => x,
                 Err(e) => {
                     // Sin descriptores libres, por ejemplo: se sigue al quedar alguno.
                     if !matches!(e.kind(), io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset) {
-                        eprintln!("al aceptar una conexión: {e}");
+                        eprintln!("while accepting a connection: {e}");
                         sleep(Duration::from_secs(1)).await;
                     }
                     continue;
                 }
             };
             let paths = paths.clone();
-            let servicio = hyper::service::service_fn(move |mut req: Request<Incoming>| {
+            let service = hyper::service::service_fn(move |mut req: Request<Incoming>| {
                 req.extensions_mut().insert(ConnectInfo::<SocketAddr>(visitor));
                 paths.call(req)
             });
-            let io = TokioIo::new(WithDeadline::new(tcp, SIN_LEER));
-            let connection = en_curso.watch(http.serve_connection(io, servicio));
+            let io = TokioIo::new(WithDeadline::new(tcp, NO_READ));
+            let connection = in_flight.watch(http.serve_connection(io, service));
             tokio::spawn(async move {
                 // Un error aquí es de ese visitante: se ha ido o ha mandado algo ilegible.
                 let _ = connection.await;
-                drop(plaza);
+                drop(slot);
             });
         }
     };
-    tokio::select! { _ = acepta => {}, _ = shutdown => {} }
+    tokio::select! { _ = accept_loop => {}, _ = shutdown => {} }
     drop(l);
     // Se terminan las peticiones en curso, pero sin esperar para siempre.
-    let _ = timeout(GRACIA, en_curso.shutdown()).await;
+    let _ = timeout(GRACE, in_flight.shutdown()).await;
 }
 
 /// Corta si el otro lado pasa el plazo entero sin recoger nada de lo que se le manda.
 struct WithDeadline<T> {
     io: T,
-    plazo: Duration,
-    atasco: Option<Pin<Box<Sleep>>>,
+    deadline: Duration,
+    stall: Option<Pin<Box<Sleep>>>,
 }
 
 impl<T> WithDeadline<T> {
-    fn new(io: T, plazo: Duration) -> Self {
-        Self { io, plazo, atasco: None }
+    fn new(io: T, deadline: Duration) -> Self {
+        Self { io, deadline, stall: None }
     }
 
     fn watch<R>(&mut self, cx: &mut Context<'_>, r: Poll<io::Result<R>>) -> Poll<io::Result<R>> {
         if r.is_ready() {
-            self.atasco = None;
+            self.stall = None;
             return r;
         }
-        let plazo = self.plazo;
-        ready!(self.atasco.get_or_insert_with(|| Box::pin(sleep(plazo))).as_mut().poll(cx));
+        let deadline = self.deadline;
+        ready!(self.stall.get_or_insert_with(|| Box::pin(sleep(deadline))).as_mut().poll(cx));
         Poll::Ready(Err(io::ErrorKind::TimedOut.into()))
     }
 }
@@ -158,13 +158,13 @@ mod tests {
 
     #[tokio::test]
     async fn quien_no_recoge_la_respuesta_se_corta_y_quien_va_lento_no() {
-        let plazo = Duration::from_millis(200);
+        let deadline = Duration::from_millis(200);
         let (wall, _visitante) = tokio::io::duplex(8);
-        let e = WithDeadline::new(wall, plazo).write_all(&[0; 64]).await.unwrap_err();
+        let e = WithDeadline::new(wall, deadline).write_all(&[0; 64]).await.unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::TimedOut);
 
         let (wall, mut visitor) = tokio::io::duplex(8);
-        let lento = tokio::spawn(async move {
+        let slow = tokio::spawn(async move {
             let mut b = [0; 8];
             for _ in 0..8 {
                 sleep(Duration::from_millis(60)).await;
@@ -172,7 +172,7 @@ mod tests {
             }
         });
         // Tarda más que el plazo en total, pero nunca se para tanto.
-        WithDeadline::new(wall, plazo).write_all(&[0; 64]).await.unwrap();
-        lento.await.unwrap();
+        WithDeadline::new(wall, deadline).write_all(&[0; 64]).await.unwrap();
+        slow.await.unwrap();
     }
 }

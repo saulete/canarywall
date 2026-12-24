@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::{
     canary::VALIDITY,
     catalog,
-    panel::{Texto, EN},
+    panel::{Bilingual, EN},
     patterns::Pattern,
     prompts,
     traps::ALIVE,
@@ -41,55 +41,55 @@ pub fn without_key<S: Serializer>(url: &str, s: S) -> Result<S::Ok, S::Error> {
 pub struct Provenance {
     pub file: String,
     /// Los que están escritos en el fichero, como `registro.max_eventos`. Sin sus valores.
-    escritos: HashSet<String>,
+    written: HashSet<String>,
     /// (ajuste, variable que lo ha puesto)
     variables: Vec<(&'static str, &'static str)>,
 }
 
 impl Provenance {
-    pub fn new(file: &str, tabla: &toml::Table) -> Self {
-        let mut escritos = HashSet::new();
-        for (k, v) in tabla {
+    pub fn new(file: &str, table: &toml::Table) -> Self {
+        let mut written = HashSet::new();
+        for (k, v) in table {
             match v {
-                toml::Value::Table(t) => escritos.extend(t.keys().map(|h| format!("{k}.{h}"))),
-                _ => _ = escritos.insert(k.clone()),
+                toml::Value::Table(t) => written.extend(t.keys().map(|h| format!("{k}.{h}"))),
+                _ => _ = written.insert(k.clone()),
             }
         }
-        Self { file: file.into(), escritos, variables: Vec::new() }
+        Self { file: file.into(), written, variables: Vec::new() }
     }
 
-    pub fn variable(&mut self, ajuste: &'static str, name: &'static str) {
-        self.variables.push((ajuste, name));
+    pub fn variable(&mut self, setting: &'static str, name: &'static str) {
+        self.variables.push((setting, name));
     }
 
-    fn set_by(&self, ajuste: &str) -> Option<&'static str> {
-        self.variables.iter().find(|(a, _)| *a == ajuste).map(|(_, v)| *v)
+    fn set_by(&self, setting: &str) -> Option<&'static str> {
+        self.variables.iter().find(|(a, _)| *a == setting).map(|(_, v)| *v)
     }
 
-    fn source(&self, ajuste: &str) -> &'static str {
+    fn source(&self, setting: &str) -> &'static str {
         match () {
-            _ if self.set_by(ajuste).is_some() => "variable",
-            _ if self.escritos.contains(ajuste) => "file",
+            _ if self.set_by(setting).is_some() => "variable",
+            _ if self.written.contains(setting) => "file",
             _ => "default",
         }
     }
 
-    pub fn whence(&self, ajuste: &str) -> String {
-        let en_fichero = match ajuste.split_once('.') {
+    pub fn whence(&self, setting: &str) -> String {
+        let in_file = match setting.split_once('.') {
             Some((section, key)) => format!("{} → [{section}] {key}", self.file),
-            None => format!("{} → {ajuste}", self.file),
+            None => format!("{} → {setting}", self.file),
         };
         // Los secretos, mejor en una variable que escritos en el repo.
-        let mejor = match ajuste {
+        let better = match setting {
             "origin.secret" => Some("CANARYWALL_ORIGIN_SECRET"),
             "alert.webhook" => Some("CANARYWALL_ALERT_WEBHOOK"),
             _ => None,
         };
-        match self.set_by(ajuste).or(mejor.filter(|_| !self.escritos.contains(ajuste))) {
+        match self.set_by(setting).or(better.filter(|_| !self.written.contains(setting))) {
             // De PORT solo sale el puerto.
-            Some("PORT") => format!("{en_fichero} · variable PORT"),
+            Some("PORT") => format!("{in_file} · variable PORT"),
             Some(v) => format!("variable {v}"),
-            None => en_fichero,
+            None => in_file,
         }
     }
 }
@@ -97,24 +97,24 @@ impl Provenance {
 struct Setting {
     /// Dónde está en la `Config`. Con un = delante, algo fijo en el código.
     path: &'static str,
-    name: Texto,
+    name: Bilingual,
     /// Detrás de un número o, si es un sí o no, lo que se dice cuando es que sí.
-    unidad: Texto,
+    unit: Bilingual,
     /// Lo que se dice si vale cero, está vacío o es que no.
-    vacio: Texto,
+    empty: Bilingual,
 }
 
-const fn a(path: &'static str, name: Texto, unidad: Texto, vacio: Texto) -> Setting {
-    Setting { path, name, unidad, vacio }
+const fn a(path: &'static str, name: Bilingual, unit: Bilingual, empty: Bilingual) -> Setting {
+    Setting { path, name, unit, empty }
 }
 
-const NONE: Texto = ["", ""];
-const SECONDS: Texto = ["segundos", "seconds"];
-const BYTES: Texto = ["bytes", "bytes"];
-const HOURS: Texto = ["horas", "hours"];
+const NONE: Bilingual = ["", ""];
+const SECONDS: Bilingual = ["segundos", "seconds"];
+const BYTES: Bilingual = ["bytes", "bytes"];
+const HOURS: Bilingual = ["horas", "hours"];
 
 /// Las familias de cebos, en el orden del panel.
-pub const FAMILIES: [(&str, Texto); 6] = [
+pub const FAMILIES: [(&str, Bilingual); 6] = [
     ("secrets", ["Ficheros con claves", "Files with keys"]),
     ("copies", ["Copias y volcados", "Backups and dumps"]),
     ("cloud", ["Nube y servidores", "Cloud and servers"]),
@@ -124,7 +124,7 @@ pub const FAMILIES: [(&str, Texto); 6] = [
 ];
 
 /// Cada apartado empieza en el ajuste que se dice.
-const SECTIONS: [(&str, Texto); 6] = [
+const SECTIONS: [(&str, Bilingual); 6] = [
     ("origin.secret_header", ["Quién es el visitante", "Who the visitor is"]),
     ("log.personal_data_days", ["Registro y datos personales", "Log and personal data"]),
     ("secret", ["Canarios y alerta", "Canaries and alert"]),
@@ -191,8 +191,8 @@ impl Settings {
         path.split('.').fold(&self.values, |v, k| &v[k])
     }
 
-    pub fn whence(&self, ajuste: &str) -> String {
-        self.provenance.whence(ajuste)
+    pub fn whence(&self, setting: &str) -> String {
+        self.provenance.whence(setting)
     }
 
     fn value(&self, a: &Setting, l: usize) -> String {
@@ -210,17 +210,17 @@ impl Settings {
             r => self.read(r).clone(),
         };
         let text = match &v {
-            Value::Bool(true) => return a.unidad[l].into(),
-            Value::Number(n) if n.as_u64() != Some(0) => miles(n.as_u64().unwrap_or_default(), l),
+            Value::Bool(true) => return a.unit[l].into(),
+            Value::Number(n) if n.as_u64() != Some(0) => thousands(n.as_u64().unwrap_or_default(), l),
             Value::String(s) => s.clone(),
             Value::Array(x) => x.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" → "),
-            Value::Number(_) if a.vacio[l].is_empty() => "0".into(),
+            Value::Number(_) if a.empty[l].is_empty() => "0".into(),
             _ => String::new(),
         };
         if text.is_empty() {
-            return a.vacio[l].into();
+            return a.empty[l].into();
         }
-        format!("{text} {}", if v.is_number() { a.unidad[l] } else { "" }).trim_end().into()
+        format!("{text} {}", if v.is_number() { a.unit[l] } else { "" }).trim_end().into()
     }
 
     /// `permitidas`: las que está usando el muro.
@@ -231,26 +231,26 @@ impl Settings {
             .enumerate()
             .map(|(i, p)| {
                 let (kind, path) = match p {
-                    Pattern::Exacto(r) => (["ruta exacta", "exact route"], r.clone()),
-                    Pattern::Carpeta(r) => (["carpeta", "folder"], format!("{r}*")),
+                    Pattern::Exact(r) => (["ruta exacta", "exact route"], r.clone()),
+                    Pattern::Folder(r) => (["carpeta", "folder"], format!("{r}*")),
                     Pattern::Regex(r) => (["expresión regular", "regular expression"], format!("re:{}", Pattern::without_anchors(r))),
                 };
                 let builtin = i >= custom && ALLOWED.contains(&path.as_str());
-                let ajuste = if builtin { "allowed.defaults" } else { "allowed.paths" };
-                json!({ "path": path, "kind": kind[l], "builtin": builtin, "where": self.whence(ajuste) })
+                let setting = if builtin { "allowed.defaults" } else { "allowed.paths" };
+                json!({ "path": path, "kind": kind[l], "builtin": builtin, "where": self.whence(setting) })
             })
             .collect();
         let families: Vec<Value> = FAMILIES
             .iter()
             .map(|(f, name)| {
-                let ajuste = format!("decoys.{f}");
+                let setting = format!("decoys.{f}");
                 json!({
-                    "name": name[l], "active": self.read(&ajuste) == true,
-                    "paths": catalog::family(f).map_or(0, |(lista, _)| lista.len()), "where": self.whence(&ajuste),
+                    "name": name[l], "active": self.read(&setting) == true,
+                    "paths": catalog::family(f).map_or(0, |(list, _)| list.len()), "where": self.whence(&setting),
                 })
             })
             .collect();
-        let mut sections: Vec<(Texto, Vec<Value>)> = Vec::new();
+        let mut sections: Vec<(Bilingual, Vec<Value>)> = Vec::new();
         for a in SETTINGS {
             if let Some((_, name)) = SECTIONS.iter().find(|(primero, _)| *primero == a.path) {
                 sections.push((*name, Vec::new()));
@@ -277,11 +277,11 @@ impl Settings {
     }
 }
 
-fn miles(n: u64, l: usize) -> String {
-    let cifras = n.to_string();
+fn thousands(n: u64, l: usize) -> String {
+    let digits = n.to_string();
     let mut s = String::new();
-    for (i, c) in cifras.chars().enumerate() {
-        if i > 0 && (cifras.len() - i).is_multiple_of(3) {
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             s.push(if l == EN { ',' } else { '.' });
         }
         s.push(c);
@@ -320,27 +320,27 @@ mod tests {
         (t("value"), t("source"), t("where"))
     }
 
-    fn hojas(prefijo: &str, v: &Value, salida: &mut Vec<String>) {
+    fn leaves(prefix: &str, v: &Value, out: &mut Vec<String>) {
         match v {
             Value::Object(o) => for (k, v) in o {
-                hojas(&if prefijo.is_empty() { k.clone() } else { format!("{prefijo}.{k}") }, v, salida);
+                leaves(&if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") }, v, out);
             },
-            _ => salida.push(prefijo.into()),
+            _ => out.push(prefix.into()),
         }
     }
 
     #[test]
     fn ningun_ajuste_se_queda_sin_contar() {
-        let mut todos = Vec::new();
-        hojas("", &serde_json::to_value(Config::default()).unwrap(), &mut todos);
-        let mut contados: Vec<String> =
+        let mut all = Vec::new();
+        leaves("", &serde_json::to_value(Config::default()).unwrap(), &mut all);
+        let mut counted: Vec<String> =
             SETTINGS.iter().map(|a| a.path).filter(|r| !r.starts_with('=')).map(String::from).collect();
-        contados.extend(FAMILIES.iter().map(|(f, _)| format!("decoys.{f}")));
+        counted.extend(FAMILIES.iter().map(|(f, _)| format!("decoys.{f}")));
         // Estos tienen su propia lista en el panel.
-        contados.extend(["allowed.defaults", "allowed.paths", "trap"].map(String::from));
-        todos.sort();
-        contados.sort();
-        assert_eq!(todos, contados);
+        counted.extend(["allowed.defaults", "allowed.paths", "trap"].map(String::from));
+        all.sort();
+        counted.sort();
+        assert_eq!(all, counted);
     }
 
     #[test]
@@ -424,8 +424,8 @@ mod tests {
             "upstream = \"http://web:1\"\n[decoys]\ncloud = false\n[[trap]]\npath = \"/privado/*\"\ndecoy = \"git-config\"", &[]);
         let v = a.view(&[], ES);
         let f = v["families"].as_array().unwrap();
-        let activas: Vec<_> = f.iter().map(|f| f["active"].as_bool().unwrap()).collect();
-        assert_eq!(activas, [true, true, false, true, false, false]);
+        let active_list: Vec<_> = f.iter().map(|f| f["active"].as_bool().unwrap()).collect();
+        assert_eq!(active_list, [true, true, false, true, false, false]);
         assert_eq!(f[2]["where"], "muro.toml → [decoys] cloud");
         assert_eq!(f[0]["paths"], 7);
         assert_eq!(v["custom"][0]["path"], "/privado/*");
@@ -436,7 +436,7 @@ mod tests {
     fn los_dos_idiomas_estan_completos() {
         for a in SETTINGS {
             assert!(!a.name[ES].is_empty() && !a.name[EN].is_empty(), "{}", a.path);
-            for t in [a.unidad, a.vacio] {
+            for t in [a.unit, a.empty] {
                 assert_eq!(t[ES].is_empty(), t[EN].is_empty(), "{}", a.path);
             }
         }

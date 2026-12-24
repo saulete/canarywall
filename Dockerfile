@@ -7,7 +7,7 @@ COPY src src
 RUN touch src/main.rs && cargo build --release --locked
 
 FROM debian:bookworm-slim
-ARG CANARYWALL_TOML=ejemplos/cloudflare.toml
+ARG CANARYWALL_TOML=examples/cloudflare.toml
 WORKDIR /app
 RUN chown nobody /app
 COPY --from=obra /obra/target/release/canarywall /usr/local/bin/canarywall

@@ -16,11 +16,11 @@ use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use tokio::{sync::Mutex, time::timeout};
 
-use crate::{origin::Origen, proxy::Proxy};
+use crate::{origin::Origin, proxy::Proxy};
 
 const VALIDITY: Duration = Duration::from_secs(3600);
 /// Un Host inventado no debe multiplicar las peticiones al upstream.
-const ENTRE_SONDEOS: Duration = Duration::from_secs(60);
+const BETWEEN_PROBES: Duration = Duration::from_secs(60);
 const MAX_BYTES: usize = 512 * 1024;
 
 #[derive(Deserialize, Serialize, Default)]
@@ -32,8 +32,8 @@ pub struct Config {
 
 #[derive(Default)]
 struct Status {
-    ultimo: Option<Instant>,
-    por_host: HashMap<Vec<u8>, (Instant, Vec<String>)>,
+    last: Option<Instant>,
+    by_host: HashMap<Vec<u8>, (Instant, Vec<String>)>,
 }
 
 pub struct Robots {
@@ -52,7 +52,7 @@ impl Robots {
         &self,
         proxy: &Proxy,
         url: reqwest::Url,
-        origin: &Origen,
+        origin: &Origin,
         mut req: Request,
     ) -> Response {
         let leer = matches!(*req.method(), Method::GET | Method::HEAD);
@@ -83,16 +83,16 @@ impl Robots {
             proxy.set_fingerprint(nueva.headers_mut());
             return nueva;
         }
-        let cab = resp.headers();
-        let empieza = |n, v: &[u8]| cab.get(n).is_some_and(|t: &HeaderValue| t.as_bytes().starts_with(v));
-        let grande = cab
+        let headers = resp.headers();
+        let empieza = |n, v: &[u8]| headers.get(n).is_some_and(|t: &HeaderValue| t.as_bytes().starts_with(v));
+        let big = headers
             .get(header::CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok()?.parse::<usize>().ok())
             .is_some_and(|n| n > MAX_BYTES);
         if resp.status() != StatusCode::OK
             || !empieza(header::CONTENT_TYPE, b"text/plain")
-            || cab.contains_key(header::CONTENT_ENCODING)
-            || grande
+            || headers.contains_key(header::CONTENT_ENCODING)
+            || big
         {
             return resp;
         }
@@ -102,41 +102,41 @@ impl Robots {
         if es_head {
             return resp;
         }
-        let (partes, body) = resp.into_parts();
-        let leido = timeout(Duration::from_secs(10), axum::body::to_bytes(body, MAX_BYTES)).await;
-        let Ok(Ok(original)) = leido else {
+        let (parts, body) = resp.into_parts();
+        let read_buf = timeout(Duration::from_secs(10), axum::body::to_bytes(body, MAX_BYTES)).await;
+        let Ok(Ok(original)) = read_buf else {
             return proxy.error_502("robots.txt a medias");
         };
         let text = [&original[..], b"\n\n", bloque.as_bytes()].concat();
-        Response::from_parts(partes, Body::from(text))
+        Response::from_parts(parts, Body::from(text))
     }
 
     /// Líneas Disallow de los cebos que ahora mismo dan 404 en el upstream.
-    async fn ausentes(&self, proxy: &Proxy, cab: &HeaderMap, reliable: bool) -> Vec<String> {
-        let host = cab.get(header::HOST).map(|h| h.as_bytes().to_vec()).unwrap_or_default();
+    async fn ausentes(&self, proxy: &Proxy, headers: &HeaderMap, reliable: bool) -> Vec<String> {
+        let host = headers.get(header::HOST).map(|h| h.as_bytes().to_vec()).unwrap_or_default();
         // Si ya hay un sondeo en marcha, este robots.txt sale tal cual.
         let Ok(mut status) = self.status.try_lock() else {
             return Vec::new();
         };
-        if let Some((cuando, lista)) = status.por_host.get(&host) {
-            if cuando.elapsed() < VALIDITY {
-                return lista.clone();
+        if let Some((when, list)) = status.by_host.get(&host) {
+            if when.elapsed() < VALIDITY {
+                return list.clone();
             }
         }
-        if status.ultimo.is_some_and(|t| t.elapsed() < ENTRE_SONDEOS) {
+        if status.last.is_some_and(|t| t.elapsed() < BETWEEN_PROBES) {
             return Vec::new();
         }
-        status.ultimo = Some(Instant::now());
+        status.last = Some(Instant::now());
         let sondeos = self.paths.iter().map(|r| async move {
-            let falta = timeout(Duration::from_secs(5), proxy.gives_404(r, cab, reliable)).await;
+            let falta = timeout(Duration::from_secs(5), proxy.gives_404(r, headers, reliable)).await;
             // El $ evita tapar rutas reales que solo empiecen igual (/llm y /llms.txt).
             (falta == Ok(true)).then(|| format!("Disallow: {r}$\n"))
         });
-        let lista: Vec<String> = join_all(sondeos).await.into_iter().flatten().collect();
-        if status.por_host.len() >= 100 {
-            status.por_host.clear();
+        let list: Vec<String> = join_all(sondeos).await.into_iter().flatten().collect();
+        if status.by_host.len() >= 100 {
+            status.by_host.clear();
         }
-        status.por_host.insert(host, (Instant::now(), lista.clone()));
-        lista
+        status.by_host.insert(host, (Instant::now(), list.clone()));
+        list
     }
 }

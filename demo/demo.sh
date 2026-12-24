@@ -10,7 +10,7 @@ UPP=$((9000+D)); MP=$((8080+D)); PP=$((8081+D)); RP=$((8090+D)); RPP=$((8091+D))
 T=target/demo-$D; rm -rf "$T"; mkdir -p "$T"
 W=http://127.0.0.1:$UPP
 M=http://127.0.0.1:$MP    # principal: canarywall.example.toml
-R=http://127.0.0.1:$RP    # ejemplos/cloudflare.toml, con webhook
+R=http://127.0.0.1:$RP    # examples/cloudflare.toml, con webhook
 L=http://127.0.0.1:$LP    # límite bajo, login encendido y un log con un evento viejo
 SO=secret-de-origin-de-la-demo-0123456789
 V0=(-H "X-Origin-Auth: $SO")
@@ -41,7 +41,7 @@ E1=$T/eventos.jsonl
 principal() { CANARYWALL_CONFIG="$T/canarywall.toml" $BIN >>"$T/stdout.log" 2>>"$T/stderr.log" & MU=$!; espera http://127.0.0.1:$PP/panel; }
 principal
 
-sed -e 's/0\.0\.0\.0/127.0.0.1/' -e "s/:8081/:$RPP/" ejemplos/cloudflare.toml >"$T/cloudflare.toml"
+sed -e 's/0\.0\.0\.0/127.0.0.1/' -e "s/:8081/:$RPP/" examples/cloudflare.toml >"$T/cloudflare.toml"
 cat >>"$T/cloudflare.toml" <<FIN
 [proxy]
 timeout_seconds = 5
@@ -80,7 +80,7 @@ espera http://127.0.0.1:$LPP/panel
 
 echo "== (a) Ruta legítima"
 curl -si $M/ | tee "$T/a.txt"; echo
-grep -q 'página REAL' "$T/a.txt"; ok $? "se ve la página real"
+grep -q 'REAL page' "$T/a.txt"; ok $? "se ve la página real"
 
 echo "== (b) Ruta-trap /.env"
 curl -si -A 'escaner-demo/1.0' $M/.env | tee "$T/b.txt"; echo
@@ -106,13 +106,13 @@ E=$(curl -sI $M/.env | tr -d '\r' | awk 'tolower($1)=="etag:"{print $2}')
 igual "$(codigo -H "If-None-Match: $E" $M/.env)" 304 "un file ya descargado: 304, como uno de verdad"
 
 echo "== Cebo solo si la web da 404"
-n=$(eventos "$E1"); curl -s $M/config.json | grep -q 'config publica' && [ "$(eventos "$E1")" = "$n" ]; ok $? "/config.json existe en la web: pasa y no se registra"
+n=$(eventos "$E1"); curl -s $M/config.json | grep -q 'public site config' && [ "$(eventos "$E1")" = "$n" ]; ok $? "/config.json existe en la web: pasa y no se registra"
 igual "$(grep -c 'GET /.aws/credentials' "$T/upstream.log")" 1 "primer /.aws/credentials: un probe"
 curl -s $M/.aws/credentials -o /dev/null
 igual "$(grep -c 'GET /.aws/credentials' "$T/upstream.log")" 1 "segundo: sale de la caché"
-curl -s -H 'Cookie: sesion=1' $M/credentials.json | grep -q 'real, solo con sesion'; ok $? "un 404 anónimo en caché no tapa la página de quien tiene sesión"
+curl -s -H 'Cookie: session=1' $M/credentials.json | grep -q 'real, only with session'; ok $? "un 404 anónimo en caché no tapa la página de quien tiene sesión"
 curl -s $M/credentials.json | grep -q 'File not found'; ok $? "path que ya se ha visto viva: su 404 pasa sin decoy"
-curl -s -H 'Host: wp.example' $L/wp-login.php | grep -q 'WordPress real'; ok $? "login encendido, WordPress real: pasa"
+curl -s -H 'Host: wp.example' $L/wp-login.php | grep -q 'real WordPress'; ok $? "login encendido, WordPress real: pasa"
 curl -s -m 1 -H 'Host: otra.example' $L/wp-login.php | grep -qi '<!doctype'; ok $? "login encendido, sin WordPress: decoy"
 curl -s -m 1 -d 'username=x&password=NO-GUARDAR' $L/admin -o /dev/null
 grep -q '"method":"POST".*"/admin"' "$E3" && ! grep -q NO-GUARDAR "$E3"; ok $? "POST al login falso registrado sin lo tecleado"
@@ -137,7 +137,7 @@ igual "$(cat "$T/canarywall.secret")" "$S" "reiniciar conserva el secret" | sed 
 [ "$(cat "$T/canarywall.secret")" = "$S" ] || fallos=$((fallos+1))
 igual "$(codigo -H "Authorization: Bearer $C" -d '{}' $M/llm/v1/chat/completions)" 429 "reconoce el canary tras reiniciar y sin el log"
 igual "$(codigo -H "Authorization: Bearer $C" $L/llm/v1/models)" 401 "otro despliegue no lo reconoce"
-sleep 0.5; grep -q 'ALERTA.*ya no está en el log' "$T/stdout.log"; ok $? "sin webhook, línea destacada en stdout"
+sleep 0.5; grep -q 'ALERT.*no longer in the log' "$T/stdout.log"; ok $? "sin webhook, línea destacada en stdout"
 ! git grep -qE 'sk-[A-Za-z0-9]{48}|AKIA[A-Z2-7]{16}'; ok $? "ningún canary en el repo"
 
 echo "== robots.txt"
@@ -165,14 +165,14 @@ FP=$((8094+D)); F=http://127.0.0.1:$FP
 printf 'upstream = "%s"\nlisten = "127.0.0.1:%s"\npanel = "127.0.0.1:%s"\nsecret = "/no/existe/s"\n[log]\nfile = "/no/existe/e.jsonl"\n' "$W" $FP $((8095+D)) >"$T/sin-disco.toml"
 CANARYWALL_DATA_DAYS=0 CANARYWALL_CONFIG="$T/sin-disco.toml" $BIN >"$T/sin-disco.out" 2>&1 & SD=$!
 espera $F/
-curl -s $F/ | grep -q 'página REAL' && curl -s $F/.env >"$T/sd.txt" && grep -qF -- "$(key "$T/sd.txt")" "$T/sin-disco.out"; ok $? "sin poder escribir en disco: la web pasa y los eventos salen por stdout"
-curl -s $F/goteo >"$T/sd-goteo.txt" & G=$!; sleep 0.7; kill $SD; wait $G; wait $SD
-R0=$?; igual "$R0 $(grep -c trozo "$T/sd-goteo.txt")" "0 4" "al parar termina la petición en curso"
+curl -s $F/ | grep -q 'REAL page' && curl -s $F/.env >"$T/sd.txt" && grep -qF -- "$(key "$T/sd.txt")" "$T/sin-disco.out"; ok $? "sin poder escribir en disco: la web pasa y los eventos salen por stdout"
+curl -s $F/drip >"$T/sd-drip.txt" & G=$!; sleep 0.7; kill $SD; wait $G; wait $SD
+R0=$?; igual "$R0 $(grep -c chunk "$T/sd-drip.txt")" "0 4" "al parar termina la petición en curso"
 ! grep -q '"ip":"[^"]\|curl' "$T/sin-disco.out"; ok $? "con CANARYWALL_DATA_DAYS=0 no se guarda ni IP ni user-agent"
 
 echo "== Proxy"
-curl -s -w 'ttfb=%{time_starttransfer} total=%{time_total}\n' $M/goteo | tee "$T/goteo.txt"
-LC_ALL=C awk -F'[= ]' '/^ttfb/{exit !($2<0.5 && $4>1.5)}' "$T/goteo.txt"; ok $? "respuesta en streaming"
+curl -s -w 'ttfb=%{time_starttransfer} total=%{time_total}\n' $M/drip | tee "$T/drip.txt"
+LC_ALL=C awk -F'[= ]' '/^ttfb/{exit !($2<0.5 && $4>1.5)}' "$T/drip.txt"; ok $? "respuesta en streaming"
 head -c 20000000 /dev/urandom >"$T/subida.bin"
 [ "$(curl -s --data-binary @"$T/subida.bin" $M/eco)" = "$(shasum -a 256 "$T/subida.bin" | cut -d' ' -f1)" ]; ok $? "subida de 20 MB intacta"
 rm -f "$T/subida.bin"
@@ -223,7 +223,7 @@ import json, sys, urllib.request
 d = json.load(sys.stdin); f = d["rows"][0]
 p = json.load(urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/panel/prompt?id=" + f["id"]))
 m = p["messages"]
-sys.exit(not (d["active"] and (f["ip"], f["model"], f["messages"], f["key"]) == ("198.51.100.80", "gpt-4o", 2, "ninguna")
+sys.exit(not (d["active"] and (f["ip"], f["model"], f["messages"], f["key"]) == ("198.51.100.80", "gpt-4o", 2, "none")
               and [x["role"] for x in m] == ["system", "user"] and "<b>FRASE-DEL-BOT</b>" in m[1]["text"] and "DEOTRO" not in m[1]["text"]))' $RPP
 ok $? "se ve en el panel, con la key ajena tapada"
 ! grep -q FRASE-DEL-BOT "$E2" "$T/cloudflare.out"; ok $? "el text no sale por el log ni por stdout"
@@ -246,7 +246,7 @@ for auth in 'X-Nada: x' 'X-Origin-Auth: inventado'; do
 done
 curl -s -H 'CF-Connecting-IP: 6.6.6.6' -H 'X-Real-IP: 6.6.6.6' -H 'X-Forwarded-For: 6.6.6.6' $M/.env -o /dev/null
 igual "$(campo "$E1" ip)" "127.0.0.1" "sin proxy de confianza, las cabeceras falsas no cambian la IP"
-via_cf -H 'X-Forwarded-For: 203.0.113.7' $R/cabeceras >"$T/cab.txt"
+via_cf -H 'X-Forwarded-For: 203.0.113.7' $R/headers >"$T/cab.txt"
 grep -qx 'host: web.example' "$T/cab.txt" && grep -qx 'x-forwarded-host: web.example' "$T/cab.txt" \
   && grep -qx 'x-forwarded-proto: https' "$T/cab.txt" && grep -qx 'x-forwarded-for: 203.0.113.7, 127.0.0.1' "$T/cab.txt"
 ok $? "la web recibe el Host público, proto https y la cadena XFF"
@@ -267,13 +267,13 @@ K=$(key "$T/r.env")
 grep -qx 'LLM_API_BASE=https://web.example/llm/v1' "$T/r.env"; ok $? "el .env lleva a la pasarela falsa"
 usa() { via_cf -H 'CF-Connecting-IP: 198.51.100.4' -w ' %{http_code}\n' "$@"; }
 usa -H 'Authorization: Bearer sk-REALDEOTRO1234567890' $R/llm/v1/models | tee "$T/ajena.txt"
-grep -q ' 401$' "$T/ajena.txt" && ! grep -q REALDEOTRO "$E2" "$T/cloudflare.out" && ! grep -q ALERTA "$T/cloudflare.out"
+grep -q ' 401$' "$T/ajena.txt" && ! grep -q REALDEOTRO "$E2" "$T/cloudflare.out" && ! grep -q ALERT "$T/cloudflare.out"
 ok $? "una key ajena: 401, enmascarada y sin alert"
 usa -H "Authorization: Bearer $K" -d '{}' $R/llm/v1/chat/completions | tee "$T/usage.txt"
 grep -q '"code": "insufficient_quota"' "$T/usage.txt" && grep -q '^ 429$' "$T/usage.txt"; ok $? "el canary: cuota agotada"
 usa -H "X-Api-Key: $K" $R/v1/models -o /dev/null; sleep 1
-grep -o 'ALERTA.*' "$T/cloudflare.out" | cut -c1-60
-[ "$(grep -c ALERTA "$T/cloudflare.out")" = 1 ] && [ "$(eventos "$T/webhook.log")" = 1 ]; ok $? "dos uses, un solo aviso (stdout y webhook)"
+grep -o 'ALERT.*' "$T/cloudflare.out" | cut -c1-60
+[ "$(grep -c ALERT "$T/cloudflare.out")" = 1 ] && [ "$(eventos "$T/webhook.log")" = 1 ]; ok $? "dos uses, un solo aviso (stdout y webhook)"
 python3 - "$T/webhook.log" "$K" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
@@ -283,7 +283,7 @@ PY
 ok $? "el aviso dice quién lo usa y quién se lo llevó"
 
 echo "== Web con problemas"
-r=$(curl -s -m 30 -o /dev/null -w '%{http_code} %{time_total}' $R/colgado); echo "  colgada: $r s"
+r=$(curl -s -m 30 -o /dev/null -w '%{http_code} %{time_total}' $R/hung); echo "  colgada: $r s"
 [ "${r%% *}" = 502 ]; ok $? "web colgada: 502 en vez de esperar"
 kill $UP; wait $UP 2>/dev/null
 curl -si -m 10 $M/ | tee "$T/502.txt"

@@ -3,8 +3,8 @@ use percent_encoding::percent_decode_str;
 use regex::Regex;
 
 pub enum Pattern {
-    Exacto(String),
-    Carpeta(String),
+    Exact(String),
+    Folder(String),
     Regex(Regex),
 }
 
@@ -15,13 +15,13 @@ impl Pattern {
             return Ok(Self::Regex(r));
         }
         if !s.starts_with('/') {
-            return Err(format!("«{s}»: una ruta empieza por / o por re:"));
+            return Err(format!("«{s}»: a path starts with / or with re:"));
         }
         let carpeta = s.strip_suffix('*').filter(|c| c.ends_with('/'));
         if carpeta.unwrap_or(s).contains('*') {
-            return Err(format!("«{s}»: el * solo vale al final, tras una /; para lo demás, re:"));
+            return Err(format!("«{s}»: * is only valid at the end, after a /; for anything else, re:"));
         }
-        Ok(carpeta.map_or(Self::Exacto(s.into()), |c| Self::Carpeta(c.into())))
+        Ok(carpeta.map_or(Self::Exact(s.into()), |c| Self::Folder(c.into())))
     }
 
     /// La expresión como se escribió en la config.
@@ -32,8 +32,8 @@ impl Pattern {
 
     pub fn matches(&self, path: &str) -> bool {
         match self {
-            Self::Exacto(e) => path == e,
-            Self::Carpeta(c) => path.starts_with(c.as_str()),
+            Self::Exact(e) => path == e,
+            Self::Folder(c) => path.starts_with(c.as_str()),
             Self::Regex(r) => r.is_match(path),
         }
     }
@@ -69,8 +69,8 @@ mod tests {
         assert_eq!(normalize("/%ff%"), "/\u{fffd}%");
     }
 
-    fn matches(patron: &str, path: &str) -> bool {
-        Pattern::new(patron).unwrap_or_else(|e| panic!("{e}")).matches(path)
+    fn matches(pattern: &str, path: &str) -> bool {
+        Pattern::new(pattern).unwrap_or_else(|e| panic!("{e}")).matches(path)
     }
 
     #[test]
@@ -89,8 +89,8 @@ mod tests {
 
     #[test]
     fn los_patrones_malos_no_arrancan() {
-        for malo in ["", "robots.txt", "*", "/a*", "/*/b", "/a/*.js", "re:("] {
-            assert!(Pattern::new(malo).is_err(), "{malo}");
+        for bad in ["", "robots.txt", "*", "/a*", "/*/b", "/a/*.js", "re:("] {
+            assert!(Pattern::new(bad).is_err(), "{bad}");
         }
     }
 }

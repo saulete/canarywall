@@ -58,7 +58,7 @@ pub struct Event {
     pub prompt: Option<String>,
     /// Número de línea, contando las ya borradas: no cambia mientras el muro siga en marcha.
     #[serde(skip)]
-    pub posicion: u64,
+    pub position: u64,
 }
 
 impl Event {
@@ -90,20 +90,20 @@ struct Inner {
     file: Option<File>,
     lines: usize,
     /// Líneas borradas por delante desde que arrancó.
-    borradas: u64,
+    dropped: u64,
 }
 
 impl Log {
     pub fn new(cfg: Config) -> Self {
-        let log = abre(&cfg.file)
-            .map_err(|e| eprintln!("{}: {e}. Los eventos solo saldrán por stdout.", cfg.file))
+        let log = open_file(&cfg.file)
+            .map_err(|e| eprintln!("{}: {e}. Events will only go to stdout.", cfg.file))
             .ok();
         let lines = File::open(&cfg.file).and_then(|f| count_lines(BufReader::new(f))).unwrap_or(0);
-        Self { log: Mutex::new(Inner { file: log, lines, borradas: 0 }), cfg }
+        Self { log: Mutex::new(Inner { file: log, lines, dropped: 0 }), cfg }
     }
 
     /// Con 0 días no se guarda ninguna IP, tampoco en memoria.
-    pub fn guarda_ips(&self) -> bool {
+    pub fn keeps_ips(&self) -> bool {
         self.cfg.personal_data_days > 0
     }
 
@@ -130,8 +130,8 @@ impl Log {
         let mut f = BufReader::new(File::open(&self.cfg.file).ok()?);
         let mut line = Vec::new();
         while f.read_until(b'\n', &mut line).ok()? > 0 {
-            let hallado = std::str::from_utf8(&line).ok().filter(|l| l.contains(&find));
-            if let Some(e) = hallado.and_then(|l| serde_json::from_str::<Event>(l).ok()) {
+            let found = std::str::from_utf8(&line).ok().filter(|l| l.contains(&find));
+            if let Some(e) = found.and_then(|l| serde_json::from_str::<Event>(l).ok()) {
                 if e.canary.as_deref() == Some(canary) {
                     return Some(e);
                 }
@@ -143,9 +143,9 @@ impl Log {
 
     pub fn events(&self) -> Vec<Event> {
         // El cerrojo solo se coge para abrir: si mientras se lee se cambia el fichero, se sigue con el de antes.
-        let (file, borradas) = {
+        let (file, dropped) = {
             let log = self.log.take();
-            (File::open(&self.cfg.file), log.borradas)
+            (File::open(&self.cfg.file), log.dropped)
         };
         let mut text = String::new();
         if let Err(e) = file.and_then(|mut f| f.read_to_string(&mut text)) {
@@ -153,31 +153,31 @@ impl Log {
                 eprintln!("log: {e}");
             }
         }
-        (borradas..)
+        (dropped..)
             .zip(text.lines())
-            .filter_map(|(posicion, l)| Some(Event { posicion, ..serde_json::from_str(l).ok()? }))
+            .filter_map(|(position, l)| Some(Event { position, ..serde_json::from_str(l).ok()? }))
             .collect()
     }
 
     /// Borra los datos personales viejos al arrancar y cada 6 horas, y mira cada minuto si sobran toques.
     /// Va en otro hilo: con un fichero grande, la web no tiene por qué esperar.
     pub async fn expire(self: Arc<Self>) {
-        let mut minuto = 0u32;
+        let mut minute = 0u32;
         loop {
             let r = self.clone();
-            let limpia = move || {
-                if minuto == 0 {
+            let clean = move || {
+                if minute == 0 {
                     r.anonymize_old()?;
                 }
                 r.truncate()
             };
-            match tokio::task::spawn_blocking(limpia).await {
+            match tokio::task::spawn_blocking(clean).await {
                 Ok(Ok(())) => {}
-                Ok(Err(e)) => eprintln!("retención: {e}"),
-                Err(e) => eprintln!("retención: {e}"),
+                Ok(Err(e)) => eprintln!("retention: {e}"),
+                Err(e) => eprintln!("retention: {e}"),
             }
             tokio::time::sleep(Duration::from_secs(60)).await;
-            minuto = (minuto + 1) % 360;
+            minute = (minute + 1) % 360;
         }
     }
 
@@ -188,37 +188,37 @@ impl Log {
         if log.lines <= max + max / 10 {
             return Ok(());
         }
-        let sobran = log.lines - max;
-        self.sustituye(&mut log, |f, nuevo| {
+        let excess = log.lines - max;
+        self.replace_file(&mut log, |f, fresh| {
             let mut line = Vec::new();
-            for _ in 0..sobran {
+            for _ in 0..excess {
                 line.clear();
                 f.read_until(b'\n', &mut line)?;
             }
-            std::io::copy(f, nuevo)?;
+            std::io::copy(f, fresh)?;
             Ok(true)
         })?;
         log.lines = max;
-        log.borradas += sobran as u64;
+        log.dropped += excess as u64;
         Ok(())
     }
 
     /// Con el log cogido: nadie escribe en el fichero que se va. `copia` pasa del viejo al nuevo, línea
     /// a línea, y dice si ha cambiado algo.
-    fn sustituye(
+    fn replace_file(
         &self,
         log: &mut Inner,
         copy: impl FnOnce(&mut BufReader<File>, &mut BufWriter<File>) -> std::io::Result<bool>,
     ) -> std::io::Result<()> {
-        let nuevo = format!("{}.nuevo", self.cfg.file);
-        let mut salida = BufWriter::new(File::create(&nuevo)?);
-        let cambia = copy(&mut BufReader::new(File::open(&self.cfg.file)?), &mut salida)?;
-        salida.flush()?;
+        let fresh = format!("{}.nuevo", self.cfg.file);
+        let mut out = BufWriter::new(File::create(&fresh)?);
+        let cambia = copy(&mut BufReader::new(File::open(&self.cfg.file)?), &mut out)?;
+        out.flush()?;
         if !cambia {
-            return std::fs::remove_file(&nuevo);
+            return std::fs::remove_file(&fresh);
         }
-        std::fs::rename(&nuevo, &self.cfg.file)?;
-        log.file = Some(abre(&self.cfg.file)?);
+        std::fs::rename(&fresh, &self.cfg.file)?;
+        log.file = Some(open_file(&self.cfg.file)?);
         Ok(())
     }
 
@@ -230,7 +230,7 @@ impl Log {
         if log.file.is_none() {
             return Ok(());
         }
-        self.sustituye(&mut log, |f, nuevo| {
+        self.replace_file(&mut log, |f, fresh| {
             let (mut cambia, mut l) = (false, Vec::new());
             while f.read_until(b'\n', &mut l)? > 0 {
                 // Una línea ilegible se vacía, pero sigue ocupando su sitio: los números no se mueven.
@@ -239,12 +239,12 @@ impl Log {
                         e.anonymize();
                         let line = e.line();
                         cambia |= line.as_bytes() != l;
-                        nuevo.write_all(line.as_bytes())?;
+                        fresh.write_all(line.as_bytes())?;
                     }
-                    Ok(_) => nuevo.write_all(&l)?,
+                    Ok(_) => fresh.write_all(&l)?,
                     Err(_) => {
                         cambia |= l != b"\n";
-                        nuevo.write_all(b"\n")?;
+                        fresh.write_all(b"\n")?;
                     }
                 }
                 l.clear();
@@ -258,16 +258,16 @@ fn count_lines(mut f: impl BufRead) -> std::io::Result<usize> {
     let mut n = 0;
     loop {
         let b = f.fill_buf()?;
-        let leido = b.len();
-        if leido == 0 {
+        let read_buf = b.len();
+        if read_buf == 0 {
             return Ok(n);
         }
         n += b.iter().filter(|b| **b == b'\n').count();
-        f.consume(leido);
+        f.consume(read_buf);
     }
 }
 
-fn abre(file: &str) -> std::io::Result<File> {
+fn open_file(file: &str) -> std::io::Result<File> {
     File::options().create(true).append(true).open(file)
 }
 
@@ -282,8 +282,8 @@ mod tests {
         Log::new(Config { file, max_events: max, ..Default::default() })
     }
 
-    fn record(r: &Log, desde: usize, hasta: usize) {
-        for i in desde..hasta {
+    fn record(r: &Log, from: usize, to: usize) {
+        for i in from..to {
             let time = Local::now().to_rfc3339();
             r.record(&mut Event { time, path: format!("/{i}"), status: 200, ..Default::default() });
         }
@@ -301,7 +301,7 @@ mod tests {
         let ev = r.events();
         assert_eq!(ev.len(), 103);
         for (e, n) in ev.iter().zip(15u64..) {
-            assert_eq!((e.posicion, &e.path, e.status), (n, &format!("/{n}"), 200));
+            assert_eq!((e.position, &e.path, e.status), (n, &format!("/{n}"), 200));
         }
     }
 
@@ -309,10 +309,10 @@ mod tests {
     fn al_arrancar_cuenta_lo_que_ya_habia() {
         let r = log(100);
         record(&r, 0, 130);
-        let otro = Log::new(Config { file: r.cfg.file.clone(), max_events: 100, ..Default::default() });
-        otro.truncate().unwrap();
-        assert_eq!(otro.events().len(), 100);
-        assert_eq!(otro.events()[0].path, "/30");
+        let other = Log::new(Config { file: r.cfg.file.clone(), max_events: 100, ..Default::default() });
+        other.truncate().unwrap();
+        assert_eq!(other.events().len(), 100);
+        assert_eq!(other.events()[0].path, "/30");
     }
 
     #[test]
@@ -341,9 +341,9 @@ mod tests {
     #[test]
     fn lo_viejo_se_anonimiza_sin_mover_los_numeros() {
         let r = log(1000);
-        let hace = |dias| (Local::now() - TimeDelta::days(dias)).to_rfc3339();
-        for (dias, path) in [(30, "/vieja?a=1"), (1, "/nueva?a=1")] {
-            r.record(&mut Event { time: hace(dias), ip: "203.0.113.1".into(), path: path.into(), ..Default::default() });
+        let hace = |days| (Local::now() - TimeDelta::days(days)).to_rfc3339();
+        for (days, path) in [(30, "/vieja?a=1"), (1, "/nueva?a=1")] {
+            r.record(&mut Event { time: hace(days), ip: "203.0.113.1".into(), path: path.into(), ..Default::default() });
         }
         std::fs::File::options().append(true).open(&r.cfg.file).unwrap().write_all(b"rota\n").unwrap();
         record(&r, 0, 1);
@@ -351,7 +351,7 @@ mod tests {
         let ev = r.events();
         assert_eq!((ev[0].ip.as_str(), ev[0].path.as_str()), ("", "/vieja"));
         assert_eq!((ev[1].ip.as_str(), ev[1].path.as_str()), ("203.0.113.1", "/nueva?a=1"));
-        assert_eq!((ev.len(), ev[2].posicion), (3, 3), "la línea rota sigue ocupando su sitio");
+        assert_eq!((ev.len(), ev[2].position), (3, 3), "la línea rota sigue ocupando su sitio");
         // Lo nuevo va al fichero nuevo, y sin cambios no se toca.
         record(&r, 1, 2);
         r.anonymize_old().unwrap();
