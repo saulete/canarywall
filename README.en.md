@@ -68,7 +68,7 @@ On first start it generates a secret in `canarywall.secreto`. It uses that secre
 - **Don't commit `canarywall.secreto`:** anyone who has it can tell your canaries apart.
 - **Without a persistent disk**, set `CANARYWALL_SECRETO` (32 characters or more). Otherwise each deploy generates a new one, and canaries already handed out are no longer recognised.
 - **Only the `sk-…` canaries alert, and only when used against your site.** The fake AWS, SSH, npm, Kubernetes, Git and Google keys don't: you only get a record that someone asked for the file.
-- The webhook (`CANARYWALL_ALERTA_WEBHOOK`) receives JSON with `text`, `uso` (the use) and `fuga` (the leak).
+- The webhook (`CANARYWALL_ALERTA_WEBHOOK`) receives JSON with `text`, `uso` (the use) and `fuga` (the leak). You get one alert per canary per hour, and at most 30 a minute overall; past that, one alert says so and the rest stay in the log.
 
 ## Behind Cloudflare
 
@@ -114,12 +114,13 @@ ssh -N -L 8081:127.0.0.1:8081 user@server
 
 - **The visitor's IP depends on what sits in front.** Set `[origen]` accordingly. Behind Cloudflare you also need a secret: see [Behind Cloudflare](#behind-cloudflare).
 - **The per-IP rate limit is a rough guide, not a defence.** When in doubt it lets requests through. Without `CANARYWALL_SECRETO_ORIGEN`, anyone can dodge it by sending a junk `X-Forwarded-For` header, unless you declare `fuentes = ["conexion"]`. And with more than 50,000 active IPs at once, new ones are not counted. To stop a real attack, use the rate limiting in Cloudflare or your platform.
-- **Personal data:** the log keeps IPs and user agents for 14 days (`dias_datos_personales`). That does not cover stdout, which your platform keeps, or what goes to the webhook. With 0 (or `CANARYWALL_DIAS_DATOS=0`) they are not stored anywhere. To give each visitor the same key again, their IP is also remembered in memory; with 0, it isn't. Check that your site's privacy policy covers this.
+- **Personal data:** the log keeps IPs and user agents for 14 days (`dias_datos_personales`). From the query it only keeps parameter names, not their values. That does not cover stdout, which your platform keeps, or what goes to the webhook. With 0 (or `CANARYWALL_DIAS_DATOS=0`) they are not stored anywhere. To give each visitor the same key again, their IP is also remembered in memory; with 0, it isn't. Check that your site's privacy policy covers this.
 - **If your site has an API under `/v1` or `/llm`**, add it to the allowed paths or turn off `ia`. The probe already respects it, but if the first answer canarywall sees is a 404, it would serve a decoy for up to 5 minutes.
 - **A new page whose path matches a decoy** can take 5 minutes to show up.
 - **If your site answers 200 to everything** (some SPAs do), you will get no decoys.
 - **If your server already blocks those paths** with a 403, or answers 405 to POST requests (common on file servers), there is no decoy or log entry there: only 404 and 410 count.
 - **canarywall is a single point of failure.** If the site behind it goes down, it returns a quick 502. If it can't write to disk, it carries on and logs to stdout. But if canarywall itself stops, so does the site: have your platform restart it automatically.
+- **It serves 2,000 connections at once** and allows 75 seconds to send the headers (`[servidor]`). A client that goes a minute without reading its response is disconnected.
 - **Not supported:** WebSockets, inbound TLS and log rotation: it is a single file that keeps the last 100,000 hits (`max_eventos`) and drops the oldest.
 
 ## Author

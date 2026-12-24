@@ -3,7 +3,6 @@
 //! Un bot honesto evita así los cebos y quien los pide después se delata.
 use std::{
     collections::HashMap,
-    net::IpAddr,
     time::{Duration, Instant},
 };
 
@@ -17,7 +16,7 @@ use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use tokio::{sync::Mutex, time::timeout};
 
-use crate::proxy::Proxy;
+use crate::{origen::Origen, proxy::Proxy};
 
 const VIGENCIA: Duration = Duration::from_secs(3600);
 /// Un Host inventado no debe multiplicar las peticiones al upstream.
@@ -53,17 +52,17 @@ impl Robots {
         &self,
         proxy: &Proxy,
         url: reqwest::Url,
-        conexion: IpAddr,
+        origen: &Origen,
         mut req: Request,
     ) -> Response {
         let leer = matches!(*req.method(), Method::GET | Method::HEAD);
         let cebos = if self.cfg.listar_cebos && leer {
-            self.ausentes(proxy, req.headers()).await
+            self.ausentes(proxy, req.headers(), origen.fiable).await
         } else {
             Vec::new()
         };
         if cebos.is_empty() {
-            return proxy.reenvia(url, conexion, req).await;
+            return proxy.reenvia(url, origen, req).await;
         }
         let es_head = req.method() == Method::HEAD;
         for n in [
@@ -74,7 +73,7 @@ impl Robots {
         ] {
             req.headers_mut().remove(n);
         }
-        let mut resp = proxy.reenvia(url, conexion, req).await;
+        let mut resp = proxy.reenvia(url, origen, req).await;
         let bloque = format!("User-agent: *\n{}", cebos.concat());
 
         if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::GONE) {
@@ -113,7 +112,7 @@ impl Robots {
     }
 
     /// Líneas Disallow de los cebos que ahora mismo dan 404 en el upstream.
-    async fn ausentes(&self, proxy: &Proxy, cab: &HeaderMap) -> Vec<String> {
+    async fn ausentes(&self, proxy: &Proxy, cab: &HeaderMap, fiable: bool) -> Vec<String> {
         let host = cab.get(header::HOST).map(|h| h.as_bytes().to_vec()).unwrap_or_default();
         // Si ya hay un sondeo en marcha, este robots.txt sale tal cual.
         let Ok(mut estado) = self.estado.try_lock() else {
@@ -129,7 +128,7 @@ impl Robots {
         }
         estado.ultimo = Some(Instant::now());
         let sondeos = self.rutas.iter().map(|r| async move {
-            let falta = timeout(Duration::from_secs(5), proxy.da_404(r, cab)).await;
+            let falta = timeout(Duration::from_secs(5), proxy.da_404(r, cab, fiable)).await;
             // El $ evita tapar rutas reales que solo empiecen igual (/llm y /llms.txt).
             (falta == Ok(true)).then(|| format!("Disallow: {r}$\n"))
         });

@@ -55,6 +55,8 @@ pub struct Origen {
     pub verificada: bool,
     /// Parece la IP de un proxy y no la del visitante: no sirve para limitar.
     pub dudosa: bool,
+    /// Valen sus cabeceras X-Forwarded-*. Con secreto configurado, solo las de quien lo trae.
+    pub fiable: bool,
 }
 
 impl Config {
@@ -82,12 +84,12 @@ impl Config {
     pub fn resuelve(&self, cab: &HeaderMap, conexion: IpAddr) -> Origen {
         let verificada = self.verifica(cab);
         // Con secreto, quien no lo trae no viene por el proxy: ninguna de sus cabeceras vale.
-        let fiables = verificada || self.secreto.is_none();
+        let fiable = verificada || self.secreto.is_none();
         let hallada = self.lista().iter().find_map(|&f| {
             let ip = match f {
                 Fuente::CfConnectingIp if verificada => unica(cab, "cf-connecting-ip"),
-                Fuente::XRealIp if fiables => unica(cab, "x-real-ip"),
-                Fuente::XForwardedFor if fiables => self.salto(cab),
+                Fuente::XRealIp if fiable => unica(cab, "x-real-ip"),
+                Fuente::XForwardedFor if fiable => self.salto(cab),
                 Fuente::Conexion => Some(conexion),
                 _ => None,
             }?;
@@ -100,7 +102,7 @@ impl Config {
             .iter()
             .any(|n| cab.contains_key(*n));
         let dudosa = fuente == Fuente::Conexion && !directo && (reenviada || es_interna(ip));
-        Origen { ip, fuente, conexion, verificada, dudosa }
+        Origen { ip, fuente, conexion, verificada, dudosa, fiable }
     }
 
     fn verifica(&self, cab: &HeaderMap) -> bool {

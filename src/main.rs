@@ -8,19 +8,23 @@ mod canario;
 mod catalogo;
 mod cerrojo;
 mod limite;
+mod memoria;
 mod origen;
 mod panel;
 mod patrones;
 mod proxy;
 mod registro;
 mod robots;
+mod servidor;
 mod trampas;
+#[cfg(test)]
+mod pruebas;
 
 use std::{
     future::IntoFuture,
     net::SocketAddr,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use axum::{
@@ -53,6 +57,7 @@ struct Config {
     registro: registro::Config,
     alerta: alerta::Config,
     robots: robots::Config,
+    servidor: servidor::Config,
 }
 
 impl Default for Config {
@@ -73,6 +78,7 @@ impl Default for Config {
             registro: Default::default(),
             alerta: Default::default(),
             robots: Default::default(),
+            servidor: Default::default(),
         }
     }
 }
@@ -183,8 +189,8 @@ fn permitidas(p: &Permitidas) -> Result<Vec<Patron>, String> {
     p.rutas.iter().map(String::as_str).chain(de_serie).map(Patron::new).collect()
 }
 
-async fn arranca() -> Result<(), Error> {
-    let (cfg, procedencia) = config(|v| std::env::var(v).ok())?;
+/// El muro entero, sin escuchar todavía.
+fn monta(cfg: Config, procedencia: ajustes::Procedencia) -> Result<(Arc<Muro>, Arc<registro::Registro>), Error> {
     let ajustes = ajustes::Ajustes::new(&cfg, procedencia);
     let permitidas = permitidas(&cfg.permitidas)?;
     let permitida = |r: &str| permitidas.iter().any(|p| p.casa(r));
@@ -211,28 +217,32 @@ async fn arranca() -> Result<(), Error> {
         proxy: proxy::Proxy::new(&cfg.upstream, cfg.proxy, cliente)?,
         trampas,
     });
+    Ok((muro, registro))
+}
 
-    let l_publico = tokio::net::TcpListener::bind(cfg.escucha).await?;
-    let l_panel = tokio::net::TcpListener::bind(cfg.panel).await?;
-    eprintln!("canarywall en http://{} -> {}", cfg.escucha, cfg.upstream);
-    eprintln!("panel en http://{}/panel", cfg.panel);
+async fn arranca() -> Result<(), Error> {
+    let (mut cfg, procedencia) = config(|v| std::env::var(v).ok())?;
+    let (escucha, panel, upstream) = (cfg.escucha, cfg.panel, cfg.upstream.clone());
+    let servidor = std::mem::take(&mut cfg.servidor);
+    let (muro, registro) = monta(cfg, procedencia)?;
+
+    let l_publico = tokio::net::TcpListener::bind(escucha).await?;
+    let l_panel = tokio::net::TcpListener::bind(panel).await?;
+    eprintln!("canarywall en http://{escucha} -> {upstream}");
+    eprintln!("panel en http://{panel}/panel");
 
     let m = muro.clone();
     tokio::spawn(async move { m.proxy.sondea_huella().await });
     let r = registro.clone();
     tokio::spawn(async move { r.caduca().await });
 
-    let panel = panel::rutas(muro.clone(), registro);
-    let publico = Router::new().fallback(entrada).with_state(muro);
-    tokio::spawn(axum::serve(l_panel, panel).into_future());
-    let servicio = publico.into_make_service_with_connect_info::<SocketAddr>();
-    let servidor = axum::serve(l_publico, servicio).with_graceful_shutdown(parada());
-    // Al parar se terminan las peticiones en curso, pero sin esperar para siempre.
-    tokio::select! {
-        r = servidor.into_future() => r?,
-        _ = async { parada().await; tokio::time::sleep(Duration::from_secs(20)).await } => {}
-    }
+    tokio::spawn(axum::serve(l_panel, panel::rutas(muro.clone(), registro)).into_future());
+    servidor::sirve(l_publico, publico(muro), &servidor, parada()).await;
     Ok(())
+}
+
+fn publico(muro: Arc<Muro>) -> Router {
+    Router::new().fallback(entrada).with_state(muro)
 }
 
 /// Ctrl-C o el SIGTERM que manda la plataforma en cada despliegue.
@@ -270,9 +280,9 @@ async fn entrada(
     let ruta = patrones::decodifica(url.path());
     if muro.permitida(&ruta) {
         if ruta == "/robots.txt" {
-            return muro.robots.responde(&muro.proxy, url, conexion, req).await;
+            return muro.robots.responde(&muro.proxy, url, &origen, req).await;
         }
-        return muro.proxy.reenvia(url, conexion, req).await;
+        return muro.proxy.reenvia(url, &origen, req).await;
     }
 
     if !muro.limite.deja_pasar(&origen, req.headers(), Instant::now()) {
@@ -288,13 +298,13 @@ async fn entrada(
     }
 
     let Some(trampa) = muro.trampas.busca(url.path()) else {
-        return muro.proxy.reenvia(url, conexion, req).await;
+        return muro.proxy.reenvia(url, &origen, req).await;
     };
     let visita = muro.trampas.visita(&url, &req);
     // El sondeo es la propia petición: si la ruta existe, el visitante recibe su respuesta tal
     // cual. Un canario nuestro no se pregunta: nadie legítimo lo tiene.
     if !visita.trae_canario && !muro.trampas.consta_que_falta(&visita) {
-        let resp = muro.proxy.reenvia(url, conexion, req).await;
+        let resp = muro.proxy.reenvia(url, &origen, req).await;
         if !muro.trampas.toca_cebo(&visita, resp.status()) {
             return resp;
         }

@@ -155,6 +155,8 @@ const AJUSTES: &[Ajuste] = &[
     a("upstream", ["La web que va detrás", "The site behind"], NADA, NADA),
     a("proxy.host", ["Host que recibe la web", "Host sent to the site"], NADA, NADA),
     a("proxy.espera_segundos", ["Espera máxima a la web", "Maximum wait for the site"], SEGUNDOS, NADA),
+    a("servidor.max_conexiones", ["Conexiones de visitantes a la vez", "Visitor connections at once"], NADA, ["sin tope", "no cap"]),
+    a("servidor.espera_cabeceras_segundos", ["Plazo para mandar las cabeceras", "Time allowed to send the headers"], SEGUNDOS, ["sin plazo", "no limit"]),
     a("escucha", ["Escucha a los visitantes en", "Listens for visitors on"], NADA, NADA),
     a("panel", ["Escucha este panel en", "Listens for this panel on"], NADA, NADA),
 ];

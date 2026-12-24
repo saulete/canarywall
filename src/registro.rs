@@ -1,7 +1,7 @@
 //! Log de eventos (JSONL y stdout) y retención de datos personales.
 use std::{
     fs::File,
-    io::{Read, Write},
+    io::{BufRead, BufReader, BufWriter, Read, Write},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -95,7 +95,7 @@ impl Registro {
         let log = abre(&cfg.fichero)
             .map_err(|e| eprintln!("{}: {e}. Los eventos solo saldrán por stdout.", cfg.fichero))
             .ok();
-        let lineas = std::fs::read(&cfg.fichero).map_or(0, |t| t.iter().filter(|b| **b == b'\n').count());
+        let lineas = File::open(&cfg.fichero).and_then(|f| cuenta_lineas(BufReader::new(f))).unwrap_or(0);
         Self { log: Mutex::new(Log { fichero: log, lineas, borradas: 0 }), cfg }
     }
 
@@ -122,7 +122,20 @@ impl Registro {
 
     /// El toque en que se entregó un canario, si sigue en el log.
     pub fn fuga(&self, canario: &str) -> Option<Evento> {
-        self.eventos().into_iter().find(|e| e.canario.as_deref() == Some(canario))
+        // Línea a línea y sin interpretar las demás: el log entero no cabe en memoria muchas veces.
+        let busca = format!("\"canario\":\"{canario}\"");
+        let mut f = BufReader::new(File::open(&self.cfg.fichero).ok()?);
+        let mut linea = Vec::new();
+        while f.read_until(b'\n', &mut linea).ok()? > 0 {
+            let hallado = std::str::from_utf8(&linea).ok().filter(|l| l.contains(&busca));
+            if let Some(e) = hallado.and_then(|l| serde_json::from_str::<Evento>(l).ok()) {
+                if e.canario.as_deref() == Some(canario) {
+                    return Some(e);
+                }
+            }
+            linea.clear();
+        }
+        None
     }
 
     pub fn eventos(&self) -> Vec<Evento> {
@@ -172,19 +185,35 @@ impl Registro {
         if log.lineas <= max + max / 10 {
             return Ok(());
         }
-        let texto = std::fs::read(&self.cfg.fichero)?;
         let sobran = log.lineas - max;
-        let corte = texto.iter().enumerate().filter(|(_, b)| **b == b'\n').nth(sobran - 1).map_or(0, |(i, _)| i + 1);
-        self.sustituye(&mut log, &texto[corte..])?;
+        self.sustituye(&mut log, |f, nuevo| {
+            let mut linea = Vec::new();
+            for _ in 0..sobran {
+                linea.clear();
+                f.read_until(b'\n', &mut linea)?;
+            }
+            std::io::copy(f, nuevo)?;
+            Ok(true)
+        })?;
         log.lineas = max;
         log.borradas += sobran as u64;
         Ok(())
     }
 
-    /// Con el log cogido: nadie escribe en el fichero que se va.
-    fn sustituye(&self, log: &mut Log, contenido: &[u8]) -> std::io::Result<()> {
+    /// Con el log cogido: nadie escribe en el fichero que se va. `copia` pasa del viejo al nuevo, línea
+    /// a línea, y dice si ha cambiado algo.
+    fn sustituye(
+        &self,
+        log: &mut Log,
+        copia: impl FnOnce(&mut BufReader<File>, &mut BufWriter<File>) -> std::io::Result<bool>,
+    ) -> std::io::Result<()> {
         let nuevo = format!("{}.nuevo", self.cfg.fichero);
-        std::fs::write(&nuevo, contenido)?;
+        let mut salida = BufWriter::new(File::create(&nuevo)?);
+        let cambia = copia(&mut BufReader::new(File::open(&self.cfg.fichero)?), &mut salida)?;
+        salida.flush()?;
+        if !cambia {
+            return std::fs::remove_file(&nuevo);
+        }
         std::fs::rename(&nuevo, &self.cfg.fichero)?;
         log.fichero = Some(abre(&self.cfg.fichero)?);
         Ok(())
@@ -195,26 +224,43 @@ impl Registro {
         let viejo = |e: &Evento| DateTime::parse_from_rfc3339(&e.hora).map_or(true, |h| h < limite);
         // Con el log cogido no entra ningún evento mientras se reescribe.
         let mut log = self.log.coge();
-        let texto = std::fs::read_to_string(&self.cfg.fichero).unwrap_or_default();
-        let mut cambia = false;
-        let mut nuevo = String::with_capacity(texto.len());
-        for l in texto.lines() {
-            // Una línea ilegible se vacía, pero sigue ocupando su sitio: los números no se mueven.
-            let linea = match serde_json::from_str::<Evento>(l) {
-                Ok(mut e) if viejo(&e) => {
-                    e.anonimiza();
-                    e.linea()
-                }
-                Ok(_) => format!("{l}\n"),
-                Err(_) => "\n".into(),
-            };
-            cambia |= linea.trim_end() != l;
-            nuevo += &linea;
-        }
-        if !cambia {
+        if log.fichero.is_none() {
             return Ok(());
         }
-        self.sustituye(&mut log, nuevo.as_bytes())
+        self.sustituye(&mut log, |f, nuevo| {
+            let (mut cambia, mut l) = (false, Vec::new());
+            while f.read_until(b'\n', &mut l)? > 0 {
+                // Una línea ilegible se vacía, pero sigue ocupando su sitio: los números no se mueven.
+                match serde_json::from_slice::<Evento>(&l) {
+                    Ok(mut e) if viejo(&e) => {
+                        e.anonimiza();
+                        let linea = e.linea();
+                        cambia |= linea.as_bytes() != l;
+                        nuevo.write_all(linea.as_bytes())?;
+                    }
+                    Ok(_) => nuevo.write_all(&l)?,
+                    Err(_) => {
+                        cambia |= l != b"\n";
+                        nuevo.write_all(b"\n")?;
+                    }
+                }
+                l.clear();
+            }
+            Ok(cambia)
+        })
+    }
+}
+
+fn cuenta_lineas(mut f: impl BufRead) -> std::io::Result<usize> {
+    let mut n = 0;
+    loop {
+        let b = f.fill_buf()?;
+        let leido = b.len();
+        if leido == 0 {
+            return Ok(n);
+        }
+        n += b.iter().filter(|b| **b == b'\n').count();
+        f.consume(leido);
     }
 }
 
@@ -270,5 +316,43 @@ mod tests {
     fn un_log_de_antes_no_dice_el_estado() {
         let e: Evento = serde_json::from_str(r#"{"hora":"x","ruta":"/.env"}"#).unwrap();
         assert_eq!(e.estado, 0);
+    }
+
+    #[test]
+    fn encuentra_la_fuga_de_cada_canario() {
+        let r = registro(1000);
+        assert!(r.fuga("sk-a").is_none(), "sin nada apuntado");
+        apunta(&r, 0, 50);
+        for (n, c) in ["sk-a", "sk-ab"].iter().enumerate() {
+            r.apunta(&mut Evento { canario: Some(c.to_string()), ruta: format!("/f{n}"), ..Default::default() });
+        }
+        // Quien lo escribe en otra parte no cuenta como fuga.
+        let falso = r#"x","canario":"sk-z"#;
+        r.apunta(&mut Evento { user_agent: falso.into(), clave_presentada: Some("sk-ab".into()), ..Default::default() });
+        apunta(&r, 50, 60);
+        assert_eq!(r.fuga("sk-a").unwrap().ruta, "/f0");
+        assert_eq!(r.fuga("sk-ab").unwrap().ruta, "/f1");
+        assert!(r.fuga("sk-z").is_none());
+    }
+
+    #[test]
+    fn lo_viejo_se_anonimiza_sin_mover_los_numeros() {
+        let r = registro(1000);
+        let hace = |dias| (Local::now() - TimeDelta::days(dias)).to_rfc3339();
+        for (dias, ruta) in [(30, "/vieja?a=1"), (1, "/nueva?a=1")] {
+            r.apunta(&mut Evento { hora: hace(dias), ip: "203.0.113.1".into(), ruta: ruta.into(), ..Default::default() });
+        }
+        std::fs::File::options().append(true).open(&r.cfg.fichero).unwrap().write_all(b"rota\n").unwrap();
+        apunta(&r, 0, 1);
+        r.anonimiza_viejos().unwrap();
+        let ev = r.eventos();
+        assert_eq!((ev[0].ip.as_str(), ev[0].ruta.as_str()), ("", "/vieja"));
+        assert_eq!((ev[1].ip.as_str(), ev[1].ruta.as_str()), ("203.0.113.1", "/nueva?a=1"));
+        assert_eq!((ev.len(), ev[2].posicion), (3, 3), "la línea rota sigue ocupando su sitio");
+        // Lo nuevo va al fichero nuevo, y sin cambios no se toca.
+        apunta(&r, 1, 2);
+        r.anonimiza_viejos().unwrap();
+        assert_eq!(r.eventos().len(), 4);
+        assert!(!std::path::Path::new(&format!("{}.nuevo", r.cfg.fichero)).exists());
     }
 }

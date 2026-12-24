@@ -66,7 +66,7 @@ En el primer arranque se genera un secreto en `canarywall.secreto`. Con él se f
 - **No subas `canarywall.secreto` al repo:** quien lo tenga puede distinguir tus canarios.
 - **Sin disco persistente**, define `CANARYWALL_SECRETO` (32 caracteres o más). Si no, cada despliegue genera otro y los canarios ya entregados dejan de reconocerse.
 - **Solo avisan los canarios `sk-…` y solo si se usan contra tu web.** Las claves falsas de AWS, SSH, npm, Kubernetes, Git y Google no avisan: solo queda registrado que alguien pidió el fichero.
-- El webhook (`CANARYWALL_ALERTA_WEBHOOK`) recibe un JSON con `text`, `uso` y `fuga`.
+- El webhook (`CANARYWALL_ALERTA_WEBHOOK`) recibe un JSON con `text`, `uso` y `fuga`. Sale un aviso por canario y hora, y 30 por minuto entre todos; si se pasa, llega uno que lo dice y el resto queda en el registro.
 
 ## Detrás de Cloudflare
 
@@ -112,12 +112,13 @@ ssh -N -L 8081:127.0.0.1:8081 usuario@servidor
 
 - **La IP del visitante depende de lo que tengas delante.** Ajusta `[origen]`. Con Cloudflare hace falta además un secreto: ver [Detrás de Cloudflare](#detrás-de-cloudflare).
 - **El límite por IP es orientativo, no una defensa.** Ante la duda deja pasar. Sin `CANARYWALL_SECRETO_ORIGEN`, cualquiera lo esquiva mandando una cabecera como `X-Forwarded-For` con basura, salvo que declares `fuentes = ["conexion"]`. Y con más de 50.000 IP activas a la vez, las nuevas no se cuentan. Para frenar un ataque de verdad, usa el límite de Cloudflare o de tu plataforma.
-- **Datos personales:** el log guarda IP y user-agent 14 días (`dias_datos_personales`). Eso no alcanza a stdout, que conserva tu plataforma, ni a lo que se manda al webhook. Con 0 (o `CANARYWALL_DIAS_DATOS=0`) no se guardan en ningún sitio. Para repetirle a cada visitante su clave, su IP se recuerda además en memoria; con 0, tampoco. Comprueba que la política de privacidad de tu web lo cubra.
+- **Datos personales:** el log guarda IP y user-agent 14 días (`dias_datos_personales`). De la query solo guarda los nombres de los parámetros, no los valores. Eso no alcanza a stdout, que conserva tu plataforma, ni a lo que se manda al webhook. Con 0 (o `CANARYWALL_DIAS_DATOS=0`) no se guardan en ningún sitio. Para repetirle a cada visitante su clave, su IP se recuerda además en memoria; con 0, tampoco. Comprueba que la política de privacidad de tu web lo cubra.
 - **Si tu web tiene una API en `/v1` o `/llm`**, añádela a las permitidas o apaga `ia`. El sondeo ya la respeta, pero si la primera respuesta que ve el muro es un 404, pondría un cebo hasta 5 minutos.
 - **Una página nueva cuya ruta coincida con un cebo** puede tardar 5 minutos en verse.
 - **Si tu web contesta 200 a todo** (algunas SPA), no saldrá ningún cebo.
 - **Si tu servidor ya bloquea esas rutas** con 403, o contesta 405 a los POST (habitual en servidores de ficheros), ahí tampoco hay cebo ni registro: solo cuentan 404 y 410.
 - **El muro es un punto único de fallo.** Si la web de detrás cae, da un 502 rápido. Si no puede escribir en disco, sigue y registra por stdout. Pero si se para el propio muro, se para la web: que la plataforma lo reinicie sola.
+- **Atiende 2.000 conexiones a la vez** y da 75 segundos para mandar las cabeceras (`[servidor]`). Quien pasa un minuto sin recoger su respuesta se desconecta.
 - **No hay** WebSockets, TLS de entrada ni rotación del log: es un solo fichero que guarda los últimos 100.000 toques (`max_eventos`) y borra los más viejos.
 
 ## Autor

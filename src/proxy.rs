@@ -14,7 +14,10 @@ use axum::{
 use futures_util::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 
-use crate::{cerrojo::Coge, origen::junta};
+use crate::{
+    cerrojo::Coge,
+    origen::{junta, Origen},
+};
 
 const CONEXION: Duration = Duration::from_secs(3);
 /// Node cierra a los 5 s las conexiones sin uso. Hay que soltarlas antes: reutilizar una justo
@@ -125,7 +128,7 @@ impl Proxy {
     }
 
     /// ¿No hay nada en esta ruta? Se pregunta con el Host del visitante y sin sus credenciales.
-    pub async fn da_404(&self, ruta: &str, visitante: &HeaderMap) -> bool {
+    pub async fn da_404(&self, ruta: &str, visitante: &HeaderMap, fiable: bool) -> bool {
         let Some(url) = self.url(ruta) else {
             return false;
         };
@@ -135,7 +138,7 @@ impl Proxy {
                 cab.insert(n, v.clone());
             }
         }
-        self.cabeceras_ida(&mut cab, IpAddr::from([127, 0, 0, 1]));
+        self.cabeceras_ida(&mut cab, IpAddr::from([127, 0, 0, 1]), fiable);
         let r = self.cliente.get(url).headers(cab).send().await;
         r.is_ok_and(|r| matches!(r.status(), StatusCode::NOT_FOUND | StatusCode::GONE))
     }
@@ -151,8 +154,17 @@ impl Proxy {
     }
 
     /// Host y X-Forwarded-* tal como los necesita la web de detrás.
-    fn cabeceras_ida(&self, cab: &mut HeaderMap, conexion: IpAddr) {
+    fn cabeceras_ida(&self, cab: &mut HeaderMap, conexion: IpAddr, fiable: bool) {
         quita_salto(cab);
+        if !fiable {
+            cab.remove("x-forwarded-host");
+            // El esquema sí lo pone la plataforma en toda petición, y quitarlo podría meter en un bucle a
+            // una web que redirige a https. Solo se descarta lo que no es un esquema.
+            let vale = |v: &HeaderValue| [&b"http"[..], b"https"].contains(&v.as_bytes());
+            if !cab.get_all("x-forwarded-proto").iter().all(vale) {
+                cab.remove("x-forwarded-proto");
+            }
+        }
         let original = cab.get(header::HOST).cloned();
         match self.cfg.host.as_str() {
             "original" => {}
@@ -180,10 +192,10 @@ impl Proxy {
         }
     }
 
-    pub async fn reenvia(&self, url: reqwest::Url, conexion: IpAddr, req: Request) -> Response {
+    pub async fn reenvia(&self, url: reqwest::Url, origen: &Origen, req: Request) -> Response {
         let (partes, cuerpo) = req.into_parts();
         let mut cab = partes.headers;
-        self.cabeceras_ida(&mut cab, conexion);
+        self.cabeceras_ida(&mut cab, origen.conexion, origen.fiable);
 
         let espera = Duration::from_secs(self.cfg.espera_segundos);
         let mut salida = self.cliente.request(partes.method, url).headers(cab);

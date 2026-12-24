@@ -132,6 +132,8 @@ dependencies = [
  "chrono",
  "futures-util",
  "hmac",
+ "hyper",
+ "hyper-util",
  "percent-encoding",
  "rand 0.9.5",
  "regex",

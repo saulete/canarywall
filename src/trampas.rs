@@ -1,12 +1,11 @@
 //! Rutas-trampa: cuándo toca servir un cebo y cómo.
 use std::{
-    collections::HashMap,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use axum::{
-    body::{Body, Bytes},
+    body::{Body, Bytes, HttpBody},
     extract::Request,
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::Response,
@@ -21,6 +20,7 @@ use crate::{
     canario::{Entregas, Secreto},
     cerrojo::Coge,
     catalogo::{self, Cebo, Contexto, Familias, Respuesta},
+    memoria::{huella, Huella, Memoria},
     origen::{junta, Origen},
     patrones::{normaliza, Patron},
     registro::{Evento, Registro},
@@ -30,6 +30,16 @@ use crate::{
 /// dé algún 404: es una ruta real (una API que no encuentra un elemento, una página con sesión).
 pub const VIVA: Duration = Duration::from_secs(24 * 3600);
 const MAX_CACHE: usize = 10_000;
+/// Con estas, una web puede contestar como si se le pidiera otra ruta u otro sitio.
+const CAMBIAN_LA_RUTA: [&str; 7] = [
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-forwarded-prefix",
+    "forwarded",
+    "x-original-url",
+    "x-rewrite-url",
+    "x-http-method-override",
+];
 
 /// Trampa añadida en la config, aparte del catálogo.
 #[derive(Deserialize, Serialize)]
@@ -83,29 +93,44 @@ pub struct Visita {
     uri: String,
     ruta: String,
     cab: HeaderMap,
+    query: Vec<u8>,
+    con_cuerpo: bool,
     clave: Option<String>,
     pub trae_canario: bool,
 }
 
 impl Visita {
-    /// Con cookie o clave, un 404 puede ser solo de ese visitante: ni usa la caché ni la llena.
-    fn es_anonima(&self) -> bool {
+    /// Con cookie, clave o cuerpo, un 404 puede ser solo de esa petición: ni usa la caché ni la llena.
+    fn es_cualquiera(&self) -> bool {
         self.clave.is_none()
+            && !self.con_cuerpo
             && !self.cab.contains_key(header::COOKIE)
             && !self.cab.contains_key(header::AUTHORIZATION)
     }
 
-    fn en_cache(&self) -> String {
+    fn partes(&self) -> [Vec<u8>; 3] {
         let host = self.cab.get(header::HOST).map(|h| h.as_bytes()).unwrap_or_default();
-        format!("{} {} {}", self.metodo, String::from_utf8_lossy(host).to_lowercase(), self.ruta)
+        [self.metodo.as_str().into(), host.to_ascii_lowercase(), self.ruta.clone().into()]
+    }
+
+    /// Que una ruta exista vale para toda ella, con cualquier query.
+    fn como_viva(&self) -> Huella {
+        huella(self.partes().iter().map(Vec::as_slice))
+    }
+
+    /// Que falte solo vale para otra petición igual: si no, un 404 provocado taparía la página real.
+    fn como_falta(&self) -> Huella {
+        let cambian = CAMBIAN_LA_RUTA.map(|n| junta(&self.cab, n).unwrap_or_default().into_bytes());
+        let partes = self.partes();
+        huella(partes.iter().chain([&self.query]).chain(&cambian).map(Vec::as_slice))
     }
 }
 
 pub struct Trampas {
     lista: Vec<Trampa>,
-    sondeo: Sondeo,
-    /// Ruta -> (cuándo, si daba 404).
-    vistas: Mutex<HashMap<String, (Instant, bool)>>,
+    /// Aparte, para que llenar una de 404 no haga olvidar las rutas que existen.
+    vivas: Mutex<Memoria>,
+    faltan: Mutex<Memoria>,
     tarpit: Tarpit,
     plazas: Arc<Semaphore>,
     secreto: Secreto,
@@ -141,8 +166,8 @@ impl Trampas {
             .collect::<Result<Vec<_>, String>>()?;
         Ok(Self {
             lista,
-            sondeo,
-            vistas: Mutex::default(),
+            vivas: Mutex::new(Memoria::new(VIVA, MAX_CACHE)),
+            faltan: Mutex::new(Memoria::new(Duration::from_secs(sondeo.cache_segundos), MAX_CACHE)),
             plazas: Arc::new(Semaphore::new(tarpit.max_conexiones)),
             tarpit,
             secreto,
@@ -193,6 +218,8 @@ impl Trampas {
             metodo: req.method().clone(),
             uri: req.uri().to_string(),
             ruta: url.path().to_string(),
+            query: url.query().unwrap_or_default().into(),
+            con_cuerpo: !req.body().is_end_stream(),
             cab: req.headers().clone(),
             trae_canario: clave.as_ref().is_some_and(|c| self.secreto.es_canario(c)),
             clave,
@@ -201,31 +228,29 @@ impl Trampas {
 
     /// Ya se sabe que da 404: no hace falta molestar al upstream.
     pub fn consta_que_falta(&self, v: &Visita) -> bool {
-        v.es_anonima() && self.recuerda(&v.en_cache()) == Some(true)
+        let ahora = Instant::now();
+        v.es_cualquiera()
+            && self.faltan.coge().recuerda(&v.como_falta(), ahora)
+            && !self.vivas.coge().recuerda(&v.como_viva(), ahora)
     }
 
     /// Lo que ha contestado el upstream decide: solo hay cebo donde no hay nada.
     pub fn toca_cebo(&self, v: &Visita, estado: StatusCode) -> bool {
-        let clave = v.en_cache();
-        let falta = matches!(estado, StatusCode::NOT_FOUND | StatusCode::GONE);
-        if estado.is_server_error() || (falta && self.recuerda(&clave) == Some(false)) {
+        let ahora = Instant::now();
+        if estado.is_server_error() {
             return false;
         }
-        if !falta || v.es_anonima() {
-            let mut vistas = self.vistas.coge();
-            if vistas.len() >= MAX_CACHE {
-                vistas.clear();
-            }
-            vistas.insert(clave, (Instant::now(), falta));
+        if !matches!(estado, StatusCode::NOT_FOUND | StatusCode::GONE) {
+            self.vivas.coge().apunta(v.como_viva(), ahora);
+            return false;
         }
-        falta
-    }
-
-    fn recuerda(&self, clave: &str) -> Option<bool> {
-        let vistas = self.vistas.coge();
-        let &(cuando, falta) = vistas.get(clave)?;
-        let dura = if falta { Duration::from_secs(self.sondeo.cache_segundos) } else { VIVA };
-        (cuando.elapsed() < dura).then_some(falta)
+        if self.vivas.coge().recuerda(&v.como_viva(), ahora) {
+            return false;
+        }
+        if v.es_cualquiera() {
+            self.faltan.coge().apunta(v.como_falta(), ahora);
+        }
+        true
     }
 
     pub fn responde(&self, trampa: usize, v: &Visita, origen: &Origen) -> Response {
@@ -246,10 +271,10 @@ impl Trampas {
             cf_connecting_ip: texto("cf-connecting-ip"),
             x_real_ip: texto("x-real-ip"),
             x_forwarded_for: texto("x-forwarded-for"),
-            metodo: v.metodo.to_string(),
+            metodo: recorta(v.metodo.as_str()),
             host: texto("host").unwrap_or_default(),
             x_forwarded_host: texto("x-forwarded-host"),
-            ruta: recorta(&v.uri),
+            ruta: recorta(&sin_valores(&v.uri)),
             user_agent: texto("user-agent").unwrap_or_default(),
             trampa: t.nombre.clone(),
             // Con HEAD no viaja el cuerpo: nadie se ha llevado la clave.
@@ -328,6 +353,8 @@ impl Trampas {
             metodo: e.metodo.parse().unwrap_or_default(),
             uri: e.ruta.clone(),
             ruta,
+            query: Vec::new(),
+            con_cuerpo: false,
             cab: cabeceras(&e.host, if local { "http" } else { "https" }),
             clave,
             trae_canario: e.canario_usado,
@@ -360,6 +387,8 @@ impl Trampas {
             metodo: metodo.parse().unwrap_or_default(),
             uri: ruta.into(),
             ruta: ruta.into(),
+            query: Vec::new(),
+            con_cuerpo: false,
             cab: cabeceras(host, "https"),
             clave: con_canario.then(|| canario.clone()),
             trae_canario: con_canario,
@@ -405,6 +434,22 @@ fn base_publica(cab: &HeaderMap) -> String {
         .unwrap_or("app.internal");
     let https = junta(cab, "x-forwarded-proto").is_some_and(|p| p.starts_with("https"));
     format!("{}://{host}", if https { "https" } else { "http" })
+}
+
+/// La query sin los valores, que pueden ser datos de alguien: quedan los nombres de los parámetros.
+fn sin_valores(uri: &str) -> String {
+    let Some((ruta, query)) = uri.split_once('?') else { return uri.into() };
+    let nombre = |n: &str| n.len() <= 40 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.[]".contains(&b));
+    let partes: Vec<String> = query
+        .split('&')
+        .map(|p| match p.split_once('=') {
+            Some((n, "")) if nombre(n) => format!("{n}="),
+            Some((n, _)) if nombre(n) => format!("{n}=…"),
+            _ if p.is_empty() => String::new(),
+            _ => "…".into(),
+        })
+        .collect();
+    format!("{ruta}?{}", partes.join("&"))
 }
 
 fn recorta(s: &str) -> String {

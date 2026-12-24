@@ -707,7 +707,7 @@ mod tests {
         let req = req.body(axum::body::Body::empty()).unwrap();
         let url = reqwest::Url::parse(&format!("http://web{ruta}")).unwrap();
         let ip = "203.0.113.5".parse().unwrap();
-        let origen = Origen { ip, fuente: Fuente::Conexion, conexion: ip, verificada: true, dudosa: false };
+        let origen = Origen { ip, fuente: Fuente::Conexion, conexion: ip, verificada: true, dudosa: false, fiable: true };
         let r = t.responde(t.busca(url.path()).unwrap(), &t.visita(&url, &req), &origen);
         let estado = r.status().as_u16();
         let tipo = r.headers().get("content-type").map_or("", |v| v.to_str().unwrap()).to_string();

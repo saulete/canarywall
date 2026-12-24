@@ -108,7 +108,7 @@ mod tests {
 
     fn de(ip: &str) -> Origen {
         let ip: IpAddr = ip.parse().unwrap();
-        Origen { ip, fuente: Fuente::Conexion, conexion: ip, verificada: false, dudosa: false }
+        Origen { ip, fuente: Fuente::Conexion, conexion: ip, verificada: false, dudosa: false, fiable: true }
     }
 
     fn pasan(l: &Limite, o: &Origen, n: usize, ahora: Instant) -> usize {
