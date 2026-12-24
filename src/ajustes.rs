@@ -114,11 +114,12 @@ const BYTES: Texto = ["bytes", "bytes"];
 const HORAS: Texto = ["horas", "hours"];
 
 /// Las familias de cebos, en el orden del panel.
-pub const FAMILIAS: [(&str, Texto); 5] = [
+pub const FAMILIAS: [(&str, Texto); 6] = [
     ("secretos", ["Ficheros con claves", "Files with keys"]),
     ("copias", ["Copias y volcados", "Backups and dumps"]),
     ("nube", ["Nube y servidores", "Cloud and servers"]),
     ("ia", ["Falso gateway de IA", "Fake AI gateway"]),
+    ("ia_nativa", ["Ollama/Anthropic nativos", "Native Ollama/Anthropic"]),
     ("login", ["Formularios de acceso", "Login forms"]),
 ];
 
@@ -424,7 +425,7 @@ mod tests {
         let v = a.vista(&[], ES);
         let f = v["familias"].as_array().unwrap();
         let activas: Vec<_> = f.iter().map(|f| f["activa"].as_bool().unwrap()).collect();
-        assert_eq!(activas, [true, true, false, true, false]);
+        assert_eq!(activas, [true, true, false, true, false, false]);
         assert_eq!(f[2]["donde"], "muro.toml → [cebos] nube");
         assert_eq!(f[0]["rutas"], 7);
         assert_eq!(v["propias"][0]["ruta"], "/privado/*");

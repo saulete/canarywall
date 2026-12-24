@@ -19,13 +19,17 @@ pub struct Familias {
     copias: bool,
     nube: bool,
     ia: bool,
+    /// Pasarelas nativas de Ollama (`/api/*`) y Anthropic (`/v1/messages`). Apagadas por defecto:
+    /// anuncian un LLM abierto sin canario, que atrae tráfico de LLMjacking. En producción mejor no;
+    /// en un laboratorio (ARTEX) sí. La pasarela OpenAI con canario (familia `ia`) no depende de esto.
+    ia_nativa: bool,
     /// Formularios de acceso falsos. Pueden hacer que marquen el dominio como phishing.
     login: bool,
 }
 
 impl Default for Familias {
     fn default() -> Self {
-        Self { secretos: true, copias: true, nube: true, ia: true, login: false }
+        Self { secretos: true, copias: true, nube: true, ia: true, ia_nativa: false, login: false }
     }
 }
 
@@ -82,8 +86,16 @@ const NUBE: &[(&str, Cebo)] = &[
 const IA: &[(&str, Cebo)] = &[
     ("/v1/chat/completions", Cebo::Pasarela),
     ("/v1/models", Cebo::Pasarela),
-    // Anthropic (nativo) y Ollama (nativo): el muro se presenta como un proxy que fronta varios
-    // proveedores, así que `pasarela()` imita a cada uno según la sub-ruta.
+    ("/llm", Cebo::Pasarela),
+    ("/llm/*", Cebo::Pasarela),
+    ("/litellm", Cebo::Pasarela),
+    ("/litellm/*", Cebo::Pasarela),
+    ("/.well-known/ai-plugin.json", Cebo::AiPlugin),
+];
+// Anthropic (nativo) y Ollama (nativo): el muro se presenta como un proxy que fronta varios
+// proveedores, así que `pasarela()` imita a cada uno según la sub-ruta. Van en su propia familia
+// (`ia_nativa`), apagada por defecto, porque no llevan canario y anuncian un LLM abierto.
+const IA_NATIVA: &[(&str, Cebo)] = &[
     ("/v1/messages", Cebo::Pasarela),
     ("/api/tags", Cebo::Pasarela),
     ("/api/version", Cebo::Pasarela),
@@ -91,11 +103,6 @@ const IA: &[(&str, Cebo)] = &[
     ("/api/generate", Cebo::Pasarela),
     ("/api/show", Cebo::Pasarela),
     ("/api/ps", Cebo::Pasarela),
-    ("/llm", Cebo::Pasarela),
-    ("/llm/*", Cebo::Pasarela),
-    ("/litellm", Cebo::Pasarela),
-    ("/litellm/*", Cebo::Pasarela),
-    ("/.well-known/ai-plugin.json", Cebo::AiPlugin),
 ];
 const LOGIN: &[(&str, Cebo)] = &[
     ("/wp-login.php", Cebo::Wordpress),
@@ -114,6 +121,7 @@ pub fn familia(nombre: &str) -> Option<(Lista, bool)> {
         "copias" => (COPIAS, true),
         "nube" => (NUBE, false),
         "ia" => (IA, false),
+        "ia_nativa" => (IA_NATIVA, false),
         "login" => (LOGIN, true),
         _ => return None,
     })
@@ -122,7 +130,7 @@ pub fn familia(nombre: &str) -> Option<(Lista, bool)> {
 /// El cebo de una ruta y si gotea, esté o no encendida su familia.
 pub fn cebo_de(ruta: &str) -> Option<(Cebo, bool)> {
     let ruta = normaliza(ruta);
-    let todas = Familias { secretos: true, copias: true, nube: true, ia: true, login: true };
+    let todas = Familias { secretos: true, copias: true, nube: true, ia: true, ia_nativa: true, login: true };
     let casa = |p: &str| Patron::new(p).is_ok_and(|p| p.casa(&ruta));
     todas.trampas().into_iter().find(|(p, ..)| casa(p)).map(|(_, cebo, tarpit)| (cebo, tarpit))
 }
@@ -135,6 +143,7 @@ impl Familias {
             (self.copias, "copias"),
             (self.nube, "nube"),
             (self.ia, "ia"),
+            (self.ia_nativa, "ia_nativa"),
             (self.login, "login"),
         ]
         .into_iter()
@@ -943,7 +952,7 @@ mod tests {
 
     impl Pide<'_> {
         fn sale(&self) -> Respuesta {
-            let todas = Familias { login: true, ..Default::default() }.trampas();
+            let todas = Familias { login: true, ia_nativa: true, ..Default::default() }.trampas();
             let cebo = todas
                 .iter()
                 .find(|(p, ..)| crate::patrones::Patron::new(p).unwrap().casa(self.ruta))
@@ -1295,8 +1304,21 @@ mod tests {
     }
 
     #[test]
+    fn las_pasarelas_nativas_estan_apagadas_por_defecto() {
+        let rutas = |f: Familias| f.trampas().into_iter().map(|(p, ..)| p).collect::<Vec<_>>();
+        let def = rutas(Familias::default());
+        // La pasarela OpenAI (con canario) sigue encendida: es la trampa de atribución.
+        assert!(def.contains(&"/v1/models") && def.contains(&"/v1/chat/completions"));
+        // Ollama y Anthropic nativos (sin canario, LLM abierto), apagados por defecto.
+        assert!(!def.contains(&"/api/tags") && !def.contains(&"/v1/messages"));
+        // Con la familia encendida (p. ej. en un laboratorio), sí aparecen.
+        let con = rutas(Familias { ia_nativa: true, ..Default::default() });
+        assert!(con.contains(&"/api/tags") && con.contains(&"/v1/messages"));
+    }
+
+    #[test]
     fn nada_delata_el_muro() {
-        for (p, ..) in (Familias { login: true, ..Default::default() }).trampas() {
+        for (p, ..) in (Familias { login: true, ia_nativa: true, ..Default::default() }).trampas() {
             if p.starts_with("re:") || p.ends_with('*') {
                 continue;
             }

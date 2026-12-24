@@ -60,6 +60,7 @@ const CLAVES: &str = "secretos";
 const COPIAS: &str = "copias";
 const NUBE: &str = "nube";
 const IA: &str = "ia";
+const IA_NATIVA: &str = "ia_nativa";
 const LOGIN: &str = "login";
 const CANARIO: Texto = ["Todo es falso. La clave sk-… es un canario: si alguien la usa contra el muro, salta la alerta. Lo demás es de adorno.", "It is all fake. The sk-… key is a canary: if anyone uses it against the wall, the alert fires. The rest is for show."];
 const ADORNO: Texto = ["Todo es falso y de adorno: no lleva canario, así que usarlo no avisa. Queda registrado que lo pidieron.", "All fake and for show: there is no canary, so using it raises no alert. The request itself is logged."];
@@ -163,35 +164,35 @@ const MUESTRAS: &[Muestra] = &[
     Muestra {
         metodo: "POST",
         con_canario: true,
-        ..m(IA, "/v1/messages", ["Anthropic · con un canario", "Anthropic · with a canary"],
+        ..m(IA_NATIVA, "/v1/messages", ["Anthropic · con un canario", "Anthropic · with a canary"],
         ["La ruta nativa de Anthropic. Con una clave que parece buena, contesta con el formato de error de Anthropic (límite de tasa).", "Anthropic's native route. With a key that looks good, it answers with Anthropic's error shape (rate limit)."],
         ["Mismo canario que el resto del gateway: usarlo aquí también dispara la alerta.", "Same canary as the rest of the gateway: using it here fires the alert too."])
     },
-    m(IA, "/api/tags", ["Ollama · catálogo de modelos", "Ollama · model catalog"],
+    m(IA_NATIVA, "/api/tags", ["Ollama · catálogo de modelos", "Ollama · model catalog"],
         ["Lo primero que pide un escáner contra un Ollama expuesto: la lista de modelos instalados, creíble.", "The first thing a scanner asks of an exposed Ollama: a believable list of installed models."],
         ["Ollama no pide clave, así que no lleva canario; la petición queda registrada.", "Ollama needs no key, so there is no canary; the request itself is logged."]),
     Muestra {
         metodo: "POST",
-        ..m(IA, "/api/chat", ["Ollama · conversación", "Ollama · chat"],
+        ..m(IA_NATIVA, "/api/chat", ["Ollama · conversación", "Ollama · chat"],
         ["Respuesta con el formato nativo de Ollama (message.content, done).", "A response in Ollama's native shape (message.content, done)."],
         ["Con la captura encendida, lo que escribe el bot se ve en la pestaña Prompts.", "With capture on, what the bot writes shows in the Prompts tab."])
     },
     Muestra {
         metodo: "POST",
-        ..m(IA, "/api/generate", ["Ollama · generación", "Ollama · generate"],
+        ..m(IA_NATIVA, "/api/generate", ["Ollama · generación", "Ollama · generate"],
         ["La otra ruta de Ollama, con un solo prompt (response, done).", "Ollama's other route, with a single prompt (response, done)."],
         ["El parser de captura entiende el campo prompt de Ollama.", "The capture parser understands Ollama's prompt field."])
     },
     Muestra {
         metodo: "POST",
-        ..m(IA, "/api/show", ["Ollama · ficha de un modelo", "Ollama · model details"],
+        ..m(IA_NATIVA, "/api/show", ["Ollama · ficha de un modelo", "Ollama · model details"],
         ["La ficha de un modelo (licencia, plantilla, parámetros), como la de un Ollama real.", "A model's details (license, template, parameters), like a real Ollama's."],
         ["Sin canario: completa la ilusión de un Ollama expuesto.", "No canary: it completes the illusion of an exposed Ollama."])
     },
-    m(IA, "/api/version", ["Ollama · versión", "Ollama · version"],
+    m(IA_NATIVA, "/api/version", ["Ollama · versión", "Ollama · version"],
         ["El número de versión que publica Ollama. Un escáner lo usa para huellar el servidor.", "The version number Ollama publishes. A scanner uses it to fingerprint the server."],
         ["Sin canario.", "No canary."]),
-    m(IA, "/api/ps", ["Ollama · modelos en memoria", "Ollama · models in memory"],
+    m(IA_NATIVA, "/api/ps", ["Ollama · modelos en memoria", "Ollama · models in memory"],
         ["Los modelos que Ollama tiene cargados ahora mismo.", "The models Ollama has loaded right now."],
         ["Sin canario.", "No canary."]),
     m(IA, "/.well-known/ai-plugin.json", ["Ficha de plugin de IA", "AI plugin manifest"],
@@ -583,7 +584,7 @@ mod tests {
 
     #[test]
     fn hay_una_muestra_de_cada_cebo_del_catalogo() {
-        let (t, ..) = trampas("login = true");
+        let (t, ..) = trampas("login = true\nia_nativa = true");
         let vistos: Vec<usize> = MUESTRAS.iter().filter_map(|m| t.busca(m.ruta)).collect();
         for (i, nombre) in t.nombres().enumerate() {
             assert!(vistos.contains(&i), "sin muestra: {nombre}");
@@ -607,7 +608,7 @@ mod tests {
         assert_eq!(inactivo("/.aws/credentials"), "apagada");
         assert_eq!(inactivo("/config.json"), "permitida");
         assert_eq!(v["activos"], todos.iter().filter(|c| c["inactivo"].is_null()).count());
-        assert_eq!((&grupos[4]["nombre"], &grupos[4]["donde"]), (&json!("Formularios de acceso"), &json!("muro.toml → [cebos] login")));
+        assert_eq!((&grupos[5]["nombre"], &grupos[5]["donde"]), (&json!("Formularios de acceso"), &json!("muro.toml → [cebos] login")));
         // El inactivo se puede mirar y es lo que daría encendido.
         let aws = cebo("GET /.aws/credentials", &[], &t, &NADIE, ES).unwrap();
         assert!(aws["inactivo"] == "apagada" && cuerpo(&aws).contains("aws_access_key_id"));
@@ -783,7 +784,7 @@ mod tests {
 
     #[tokio::test]
     async fn cada_toque_ensena_exactamente_lo_que_recibio_ese_bot() {
-        let (t, registro, _) = trampas("login = true");
+        let (t, registro, _) = trampas("login = true\nia_nativa = true");
         let clave = Secreto::prueba(CLAVE).nuevo_canario();
         let bearer = format!("Bearer {clave}");
         let mut casos = Vec::new();

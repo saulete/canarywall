@@ -17,7 +17,9 @@ rutas = []           # pasan siempre: sin cebo, sin sondeo y sin límite. P. ej.
 secretos = true      # .env y variantes, .git/config, config.json, web.config, docker-compose.yml
 copias = true        # backup.zip, db.sql, dump.sql, *.bak
 nube = true          # claves de AWS, SSH, npm, Kubernetes y credentials.json
-ia = true            # pasarela de IA falsa: /v1/models, /v1/chat/completions, /llm, /litellm
+ia = true            # pasarela de IA falsa con canario: /v1/models, /v1/chat/completions, /llm, /litellm
+ia_nativa = false    # Ollama (/api/*) y Anthropic (/v1/messages) nativos. OJO: anuncian un LLM abierto
+                     # sin canario, que atrae tráfico de LLMjacking. Útil en un laboratorio, no en producción.
 login = false        # formularios falsos. OJO: pueden marcar tu dominio como phishing (README)
 
 # Trampas propias, además del catálogo. La ruta, en minúsculas.
@@ -70,8 +72,8 @@ cada_minutos = 60    # como mucho un aviso por canario en este plazo; y 30 por m
 [captura]            # lo que escriben los bots en el falso gateway de IA
 prompts = false      # antes de encenderlo, revisa la política de privacidad de tu web (README)
 fichero = "prompts.jsonl"
-max_lectura_bytes = 131072   # de cada petición; 1 MB como mucho
-max_guardado_bytes = 16384   # de cada prompt; lo que sobra se quita del centro
+max_lectura_bytes = 262144   # de cada petición; 1 MB como mucho
+max_guardado_bytes = 65536   # de cada prompt; lo que sobra se quita del centro
 max_prompts = 500            # se borran los más viejos, y todos a los `dias_datos_personales`
 
 [robots]

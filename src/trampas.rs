@@ -250,17 +250,27 @@ impl Trampas {
         if estado.is_server_error() {
             return false;
         }
-        if !matches!(estado, StatusCode::NOT_FOUND | StatusCode::GONE) {
+        if matches!(estado, StatusCode::NOT_FOUND | StatusCode::GONE) {
+            if self.vivas.coge().recuerda(&v.como_viva(), ahora) {
+                return false;
+            }
+            if v.es_cualquiera() {
+                self.faltan.coge().apunta(v.como_falta(), ahora);
+            }
+            return true;
+        }
+        // La ruta existe de verdad solo si el upstream lo confirma con un código sobre el
+        // recurso (2xx/3xx) o una barrera de acceso (401/403). Un 4xx sobre la *petición*
+        // (400, 405, 413, 414, 416, 429, 431...) no dice nada de si la ruta existe: no
+        // envenena el cebo (lo marcaría vivo 24 h con una sola petición manipulada), solo
+        // hace que no se sirva esta vez.
+        if estado.is_success()
+            || estado.is_redirection()
+            || matches!(estado, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+        {
             self.vivas.coge().apunta(v.como_viva(), ahora);
-            return false;
         }
-        if self.vivas.coge().recuerda(&v.como_viva(), ahora) {
-            return false;
-        }
-        if v.es_cualquiera() {
-            self.faltan.coge().apunta(v.como_falta(), ahora);
-        }
-        true
+        false
     }
 
     /// Es la pasarela falsa y no consta que la web tenga ahí una API de verdad.

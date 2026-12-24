@@ -43,6 +43,7 @@ struct Banco {
 async fn web(State((recibido, avisos, cuerpos)): State<(Recibido, Recibido, Recibido)>, req: Request) -> (StatusCode, String) {
     let cab = req.headers();
     let otro_sitio = cab.get("x-forwarded-host").is_some_and(|h| h == "malo.example") || cab.contains_key("x-original-url");
+    let forzar_431 = cab.contains_key("x-forzar-431");
     let ruta = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or_default().to_string();
     let lineas: String = cab.iter().map(|(n, v)| format!("{n}: {}\n", String::from_utf8_lossy(v.as_bytes()))).collect();
@@ -50,6 +51,10 @@ async fn web(State((recibido, avisos, cuerpos)): State<(Recibido, Recibido, Reci
     let cuerpo: Bytes = axum::body::to_bytes(req.into_body(), usize::MAX).await.unwrap_or_default();
     let texto = String::from_utf8_lossy(&cuerpo).into_owned();
     cuerpos.coge().push(texto.clone());
+    // Un 4xx sobre la *petición* (cabeceras/cookie enormes, p. ej.), no sobre la ruta.
+    if forzar_431 {
+        return (StatusCode::from_u16(431).unwrap(), "cabeceras enormes".into());
+    }
     match ruta.as_str() {
         "/webhook" => {
             avisos.coge().push(texto);
@@ -193,6 +198,19 @@ async fn un_404_provocado_no_tapa_la_pagina_real() {
     assert!(r.ends_with("REAL"), "POST: {r:.80}");
     let r = b.trae("/informe.bak", &[]).await;
     assert!(r.ends_with("REAL"), "{r:.80}");
+}
+
+// Un 4xx sobre la petición (p. ej. un 431 por cookie enorme) no dice si la ruta existe:
+// no debe marcarla viva ni, por tanto, desarmar su cebo 24 h con una sola petición.
+#[tokio::test]
+async fn un_4xx_de_peticion_no_desarma_el_cebo() {
+    let b = banco("").await;
+    // Primer contacto con /db.sql, manipulado para que el upstream conteste 431.
+    let r = b.trae("/db.sql", &[("x-forzar-431", "1")]).await;
+    assert!(!r.contains("PostgreSQL"), "con el 4xx no se sirve cebo esa vez: {r:.80}");
+    // El 431 no ha envenenado la ruta: una petición normal sigue viendo el cebo.
+    let r = b.trae("/db.sql", &[]).await;
+    assert!(r.contains("PostgreSQL"), "un 4xx de petición no debe desarmar el cebo: {r:.80}");
 }
 
 #[tokio::test]
