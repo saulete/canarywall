@@ -24,6 +24,12 @@ impl Patron {
         Ok(carpeta.map_or(Self::Exacto(s.into()), |c| Self::Carpeta(c.into())))
     }
 
+    /// La expresión como se escribió en la config.
+    pub fn sin_anclas(r: &Regex) -> &str {
+        let s = r.as_str();
+        s.strip_prefix("^(?:").and_then(|s| s.strip_suffix(")$")).unwrap_or(s)
+    }
+
     pub fn casa(&self, ruta: &str) -> bool {
         match self {
             Self::Exacto(e) => ruta == e,

@@ -4,12 +4,15 @@
 use axum::http::{HeaderMap, StatusCode};
 use base64::prelude::*;
 use chrono::{DateTime, Datelike, TimeDelta, Timelike, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::canario::{Secreto, BASE62};
+use crate::{
+    canario::{Secreto, BASE62},
+    patrones::{normaliza, Patron},
+};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Familias {
     secretos: bool,
@@ -26,7 +29,7 @@ impl Default for Familias {
     }
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum Cebo {
     Env,
@@ -93,19 +96,41 @@ const LOGIN: &[(&str, Cebo)] = &[
     ("/admin/*", Cebo::Consola),
 ];
 
+type Lista = &'static [(&'static str, Cebo)];
+
+/// Los cebos de una familia y si gotean: los volcados, donde una descarga lenta es creíble, y el login.
+pub fn familia(nombre: &str) -> Option<(Lista, bool)> {
+    Some(match nombre {
+        "secretos" => (SECRETOS, false),
+        "copias" => (COPIAS, true),
+        "nube" => (NUBE, false),
+        "ia" => (IA, false),
+        "login" => (LOGIN, true),
+        _ => return None,
+    })
+}
+
+/// El cebo de una ruta y si gotea, esté o no encendida su familia.
+pub fn cebo_de(ruta: &str) -> Option<(Cebo, bool)> {
+    let ruta = normaliza(ruta);
+    let todas = Familias { secretos: true, copias: true, nube: true, ia: true, login: true };
+    let casa = |p: &str| Patron::new(p).is_ok_and(|p| p.casa(&ruta));
+    todas.trampas().into_iter().find(|(p, ..)| casa(p)).map(|(_, cebo, tarpit)| (cebo, tarpit))
+}
+
 impl Familias {
-    /// (patrón, cebo, con tarpit). Gotean los volcados, donde una descarga lenta es creíble, y el login.
+    /// (patrón, cebo, con tarpit) de las encendidas.
     pub fn trampas(&self) -> Vec<(&'static str, Cebo, bool)> {
         [
-            (self.secretos, SECRETOS, false),
-            (self.copias, COPIAS, true),
-            (self.nube, NUBE, false),
-            (self.ia, IA, false),
-            (self.login, LOGIN, true),
+            (self.secretos, "secretos"),
+            (self.copias, "copias"),
+            (self.nube, "nube"),
+            (self.ia, "ia"),
+            (self.login, "login"),
         ]
         .into_iter()
-        .filter(|(activa, ..)| *activa)
-        .flat_map(|(_, lista, tarpit)| lista.iter().map(move |&(p, c)| (p, c, tarpit)))
+        .filter_map(|(activa, nombre)| familia(nombre).filter(|_| activa))
+        .flat_map(|(lista, tarpit)| lista.iter().map(move |&(p, c)| (p, c, tarpit)))
         .collect()
     }
 }

@@ -7,7 +7,7 @@ use std::{
 };
 
 use axum::http::HeaderMap;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{cerrojo::Coge, origen::Origen};
 
@@ -15,7 +15,7 @@ const MAX_IPS: usize = 50_000;
 /// Si en este tiempo ha llegado algo verificado, el proxy de delante funciona.
 const PROXY_VIVO: Duration = Duration::from_secs(600);
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Peticiones por minuto y por IP; también es la ráfaga máxima. 0: sin límite.

@@ -12,7 +12,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use futures_util::{stream, StreamExt};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{cerrojo::Coge, origen::junta};
 
@@ -36,7 +36,7 @@ const HUELLA: [&str; 9] = [
     "permissions-policy",
 ];
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// "original" (el que pidió el visitante), "upstream" o un valor fijo.

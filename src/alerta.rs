@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     cerrojo::Coge,
@@ -15,10 +15,11 @@ use crate::{
 
 const MAX_AVISADOS: usize = 10_000;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Mejor por CANARYWALL_ALERTA_WEBHOOK: la URL suele ser secreta.
+    #[serde(serialize_with = "crate::ajustes::puesto")]
     pub webhook: Option<String>,
     /// Como mucho un aviso por canario en este plazo.
     cada_minutos: u64,

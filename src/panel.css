@@ -83,7 +83,8 @@ svg{ display:block; width:100%; height:auto; }
 .axis{ stroke:var(--baseline); stroke-width:1; }
 .atick{ fill:var(--text2); font-size:11px; font-variant-numeric:tabular-nums; }
 .tip{ position:fixed; pointer-events:none; opacity:0; transform:translate(-50%,-115%); background:#000; color:#fff; border:1px solid var(--border); border-radius:7px; padding:7px 10px; font-size:13px; white-space:nowrap; transition:opacity .08s; z-index:30; }
-.foot{ color:var(--text2); font-size:13px; margin-top:8px; line-height:1.5; }
+.foot{ display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 16px; color:var(--text2); font-size:13px; margin-top:4px; }
+.foot a, .guia a{ color:var(--text); }
 .modal{ position:fixed; inset:0; z-index:40; display:flex; align-items:center; justify-content:center; padding:20px; }
 .modal[hidden]{ display:none; }
 .modal-bg{ position:absolute; inset:0; background:rgba(0,0,0,0.65); }
@@ -115,8 +116,7 @@ iframe.render{ width:calc(100% - 36px); height:320px; margin:12px 18px; border:1
 .marca{ display:inline-block; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; font-size:12px; font-weight:600; border:1px solid currentColor; border-radius:6px; padding:0 6px; margin-left:8px; white-space:nowrap; }
 .decoys h3{ margin:0; padding:10px 16px 8px; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; color:var(--text2); background:rgba(255,255,255,0.03); border-bottom:1px solid var(--border); }
 .row:focus-visible{ outline-offset:-3px; }
-.row .off{ display:block; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; font-size:12.5px; color:var(--text2); margin-top:2px; }
-.row.apagado .st{ border-style:dashed; color:var(--text2); }
+.row.apagado .st{ border:1px dashed var(--border); color:var(--text2); }
 .st{ min-width:42px; text-align:center; }
 .more button[aria-disabled="true"]{ color:var(--text2); border-style:dashed; cursor:default; background:none; }
 .tabla{ overflow-x:auto; }
@@ -126,6 +126,35 @@ iframe.render{ width:calc(100% - 36px); height:320px; margin:12px 18px; border:1
 .vacio{ padding:15px 16px; font-size:13.5px; color:var(--text2); }
 .visita{ padding:8px 18px 0; font-size:13px; color:var(--text2); overflow-wrap:anywhere; }
 .modal-box:focus{ outline:none; }
+/* Pestañas */
+.tabs{ display:flex; flex-wrap:wrap; gap:2px; border-bottom:1px solid var(--border); margin-bottom:20px; }
+.tabs button{ background:none; border:none; border-bottom:3px solid transparent; margin-bottom:-1px; color:var(--text2); font:inherit; font-size:14.5px; padding:9px 14px; cursor:pointer; }
+.tabs button:hover{ color:var(--text); }
+.tabs button[aria-selected="true"]{ color:var(--text); font-weight:700; border-bottom-color:var(--series-1); }
+[role="tabpanel"]:focus-visible{ outline-offset:6px; }
+.nota{ margin:0; padding:12px 16px; font-size:13.5px; color:var(--text2); border-bottom:1px solid var(--border); }
+.nota b{ color:var(--text); }
+.donde{ font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12.5px; color:var(--text2); overflow-wrap:anywhere; }
+.decoys h3{ display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 16px; }
+.decoys h3 .donde{ font-weight:400; text-transform:none; letter-spacing:0; }
+.decoys .pill{ width:84px; flex:none; justify-content:center; }
+.pill.off{ border-style:dashed; }
+/* Configuración y guía */
+.aviso{ border:1px solid var(--border); border-left:5px solid var(--series-1); border-radius:10px; padding:11px 16px; margin-bottom:18px; font-size:14px; }
+.aviso p{ margin:0; }
+.aviso #arranque{ color:var(--text2); font-size:13px; margin-top:3px; }
+dl{ margin:0; }
+dd{ margin:0; }
+.ajustes > div{ display:grid; grid-template-columns:1fr .95fr 1.45fr; gap:4px 16px; align-items:center; padding:9px 16px; border-bottom:1px solid var(--border); font-size:13.5px; }
+.ajustes > div:last-child, .guia dl > div:last-child{ border-bottom:none; }
+.ajustes dt{ overflow-wrap:anywhere; }
+.ajustes .valor{ font-weight:600; overflow-wrap:anywhere; }
+.ajustes .valor small{ font-weight:400; font-size:12.5px; color:var(--text2); }
+.guia > p{ margin:0; padding:14px 16px; font-size:14.5px; border-bottom:1px solid var(--border); }
+.guia > p:last-child{ border-bottom:none; border-top:1px solid var(--border); }
+.guia dl > div{ display:grid; grid-template-columns:150px 1fr; gap:4px 16px; padding:11px 16px; border-bottom:1px solid var(--border); font-size:14px; }
+.guia dt{ font-weight:700; }
+.guia dd{ color:var(--text2); }
 /* Según el ancho que queda, no el de la ventana: con A+ cabe menos aunque la pantalla sea la misma. */
 .wrap{ container-type:inline-size; }
 @container (max-width:960px){
@@ -139,7 +168,10 @@ iframe.render{ width:calc(100% - 36px); height:320px; margin:12px 18px; border:1
   .tabla table{ min-width:640px; }
   .cols .tabla table{ min-width:0; }
   .decoys .row{ flex-wrap:wrap; row-gap:4px; }
-  .decoys .what{ order:1; flex:0 0 100%; }
+  .decoys .route, .decoys .what{ flex:0 0 100%; }
+  .decoys .go{ margin-left:auto; }
+  .tabs button{ padding:9px 8px; font-size:14px; }
+  .ajustes > div, .guia dl > div{ grid-template-columns:1fr; }
   .listhead, .hit .conn{ display:none; }
   .hit{ display:grid; grid-template-columns:auto 1fr auto; gap:5px 10px; }
   .hit .method, .hit .time, .hit .ip, .hit .fin{ width:auto; }
@@ -150,5 +182,6 @@ iframe.render{ width:calc(100% - 36px); height:320px; margin:12px 18px; border:1
   .hit .fin{ grid-area:2 / 3; }
 }
 @container (max-width:330px){
+  .tabs{ display:grid; grid-template-columns:1fr 1fr; }
   .kpis{ grid-template-columns:1fr; }
 }

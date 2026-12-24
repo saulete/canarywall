@@ -95,7 +95,14 @@ Añade un `Disallow` por cada cebo que dé 404 en tu web; nunca una ruta que exi
 
 ## Panel
 
-De solo lectura: toques por hora, trampas, IP, canarios usados y la respuesta de cada cebo, que genera el propio muro al abrirla y no cuenta como toque. Los últimos toques se ven de 50 en 50, hasta los 10.000 más recientes, y cada uno abre lo que recibió ese bot, con su clave. Escucha únicamente en loopback, así que nunca sale a internet. Para verlo en un servidor, abre un túnel SSH y entra en `http://127.0.0.1:8081/panel`:
+De solo lectura y en cuatro pestañas:
+
+- **Vigilancia:** toques por hora, trampas, IP y canarios usados. Los últimos toques se ven de 50 en 50, hasta los 10.000 más recientes, y cada uno abre lo que recibió ese bot, con su clave.
+- **Cebos:** todo el catálogo, cada uno activo o inactivo, con la respuesta que daría. La genera el propio muro al abrirla y no cuenta como toque.
+- **Configuración:** la que está en marcha, con las rutas permitidas y dónde se cambia cada cosa. De los secretos solo dice si están puestos. Los cambios se aplican al desplegar.
+- **Guía:** qué es cada cosa, en breve.
+
+Escucha únicamente en loopback, así que nunca sale a internet. Para verlo en un servidor, abre un túnel SSH y entra en `http://127.0.0.1:8081/panel`:
 
 ```bash
 ssh -N -L 8081:127.0.0.1:8081 usuario@servidor
@@ -112,6 +119,10 @@ ssh -N -L 8081:127.0.0.1:8081 usuario@servidor
 - **Si tu servidor ya bloquea esas rutas** con 403, o contesta 405 a los POST (habitual en servidores de ficheros), ahí tampoco hay cebo ni registro: solo cuentan 404 y 410.
 - **El muro es un punto único de fallo.** Si la web de detrás cae, da un 502 rápido. Si no puede escribir en disco, sigue y registra por stdout. Pero si se para el propio muro, se para la web: que la plataforma lo reinicie sola.
 - **No hay** WebSockets, TLS de entrada ni rotación del log: es un solo fichero que guarda los últimos 100.000 toques (`max_eventos`) y borra los más viejos.
+
+## Autor
+
+Saúl Rueda — [saulrueda.com](https://saulrueda.com) · [blog](https://saulrueda.com/blog) · [LinkedIn](https://www.linkedin.com/in/saulete)
 
 ## Licencia
 

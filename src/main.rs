@@ -2,6 +2,7 @@
 //!
 //! Por cada petición: (1) ruta permitida, pasa; (2) ruta de cebo, se pregunta al upstream y
 //! solo si da 404 o 410 sale el cebo; (3) lo demás, proxy normal.
+mod ajustes;
 mod alerta;
 mod canario;
 mod catalogo;
@@ -29,13 +30,14 @@ use axum::{
     response::{Html, IntoResponse, Response},
     Router,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use patrones::Patron;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Config {
+    #[serde(serialize_with = "ajustes::sin_clave")]
     upstream: String,
     escucha: SocketAddr,
     panel: SocketAddr,
@@ -75,7 +77,7 @@ impl Default for Config {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Permitidas {
     /// Añade también las de `PERMITIDAS`.
@@ -100,6 +102,7 @@ const PERMITIDAS: [&str; 7] = [
 ];
 
 struct Muro {
+    ajustes: ajustes::Ajustes,
     permitidas: Vec<Patron>,
     origen: origen::Config,
     limite: limite::Limite,
@@ -124,27 +127,34 @@ async fn main() {
     }
 }
 
-fn config() -> Result<Config, Error> {
-    let elegido = std::env::var("CANARYWALL_CONFIG").ok();
+/// `var`: las variables de entorno.
+fn config(var: impl Fn(&str) -> Option<String>) -> Result<(Config, ajustes::Procedencia), Error> {
+    let elegido = var("CANARYWALL_CONFIG");
     let fichero = elegido.as_deref().unwrap_or("canarywall.toml");
-    let mut cfg: Config = match std::fs::read_to_string(fichero) {
-        Ok(t) => toml::from_str(&t).map_err(|e| format!("{fichero}: {e}"))?,
+    let texto = match std::fs::read_to_string(fichero) {
+        Ok(t) => t,
         // Sin fichero valen los valores por defecto, salvo que se pidiera uno concreto.
-        Err(e) if elegido.is_none() && e.kind() == std::io::ErrorKind::NotFound => Config::default(),
+        Err(e) if elegido.is_none() && e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{fichero}: {e}").into()),
     };
-    if let Ok(u) = std::env::var("CANARYWALL_UPSTREAM") {
+    let mut cfg: Config = toml::from_str(&texto).map_err(|e| format!("{fichero}: {e}"))?;
+    let mut de = ajustes::Procedencia::new(fichero, &toml::from_str(&texto)?);
+    if let Some(u) = var("CANARYWALL_UPSTREAM") {
+        de.variable("upstream", "CANARYWALL_UPSTREAM");
         cfg.upstream = u;
     }
-    if let Ok(w) = std::env::var("CANARYWALL_ALERTA_WEBHOOK") {
+    if let Some(w) = var("CANARYWALL_ALERTA_WEBHOOK") {
+        de.variable("alerta.webhook", "CANARYWALL_ALERTA_WEBHOOK");
         cfg.alerta.webhook = Some(w);
     }
-    if let Ok(d) = std::env::var("CANARYWALL_DIAS_DATOS") {
+    if let Some(d) = var("CANARYWALL_DIAS_DATOS") {
+        de.variable("registro.dias_datos_personales", "CANARYWALL_DIAS_DATOS");
         cfg.registro.dias_datos_personales =
             d.parse().map_err(|e| format!("CANARYWALL_DIAS_DATOS: {e}"))?;
     }
     // Muchas plataformas dicen en PORT dónde escuchar; la IP sigue siendo la de la config.
-    if let Ok(p) = std::env::var("PORT") {
+    if let Some(p) = var("PORT") {
+        de.variable("escucha", "PORT");
         cfg.escucha.set_port(p.parse().map_err(|e| format!("PORT: {e}"))?);
     }
     if cfg.upstream.is_empty() {
@@ -153,23 +163,30 @@ fn config() -> Result<Config, Error> {
     if !cfg.panel.ip().is_loopback() {
         return Err("`panel` tiene que escuchar en loopback".into());
     }
-    if let Ok(s) = std::env::var("CANARYWALL_SECRETO_ORIGEN") {
+    // Este lo lee `canario::Secreto::carga`.
+    if var("CANARYWALL_SECRETO").is_some() {
+        de.variable("secreto", "CANARYWALL_SECRETO");
+    }
+    if let Some(s) = var("CANARYWALL_SECRETO_ORIGEN") {
+        de.variable("origen.secreto", "CANARYWALL_SECRETO_ORIGEN");
         cfg.origen.secreto = Some(s);
     }
     cfg.origen.valida()?;
     if cfg.origen.secreto.is_none() && !cfg.limite.cabecera_bot_verificado.is_empty() {
         eprintln!("límite por IP: sin CANARYWALL_SECRETO_ORIGEN no se exime a los bots verificados.");
     }
-    Ok(cfg)
+    Ok((cfg, de))
+}
+
+fn permitidas(p: &Permitidas) -> Result<Vec<Patron>, String> {
+    let de_serie = PERMITIDAS.iter().copied().filter(|_| p.por_defecto);
+    p.rutas.iter().map(String::as_str).chain(de_serie).map(Patron::new).collect()
 }
 
 async fn arranca() -> Result<(), Error> {
-    let cfg = config()?;
-    let mut rutas = cfg.permitidas.rutas;
-    if cfg.permitidas.por_defecto {
-        rutas.extend(PERMITIDAS.map(String::from));
-    }
-    let permitidas: Vec<Patron> = rutas.iter().map(|r| Patron::new(r)).collect::<Result<_, _>>()?;
+    let (cfg, procedencia) = config(|v| std::env::var(v).ok())?;
+    let ajustes = ajustes::Ajustes::new(&cfg, procedencia);
+    let permitidas = permitidas(&cfg.permitidas)?;
     let permitida = |r: &str| permitidas.iter().any(|p| p.casa(r));
 
     let cliente = proxy::cliente()?;
@@ -186,6 +203,7 @@ async fn arranca() -> Result<(), Error> {
     .con_pasarela(permitida);
     let en_robots = trampas.exactas().into_iter().filter(|r| !permitida(r)).collect();
     let muro = Arc::new(Muro {
+        ajustes,
         robots: robots::Robots::new(cfg.robots, en_robots),
         permitidas,
         origen: cfg.origen,

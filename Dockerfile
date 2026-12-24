@@ -11,7 +11,9 @@ ARG CANARYWALL_TOML=ejemplos/cloudflare.toml
 WORKDIR /app
 RUN chown nobody /app
 COPY --from=obra /obra/target/release/canarywall /usr/local/bin/canarywall
-COPY ${CANARYWALL_TOML} canarywall.toml
+COPY ${CANARYWALL_TOML} ${CANARYWALL_TOML}
+# Con su nombre: así el panel dice qué fichero del repo hay que cambiar.
+ENV CANARYWALL_CONFIG=${CANARYWALL_TOML}
 USER nobody
 # El panel escucha en loopback, dentro del contenedor: no hay que publicar su puerto.
 EXPOSE 8080

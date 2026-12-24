@@ -21,7 +21,7 @@ pub enum Fuente {
     Conexion,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Se usa la primera que traiga una IP válida; si ninguna, la conexión.
@@ -31,6 +31,7 @@ pub struct Config {
     /// Cabecera con la que el proxy de delante demuestra que es él.
     pub cabecera_secreta: String,
     /// Su valor. Mejor por CANARYWALL_SECRETO_ORIGEN.
+    #[serde(serialize_with = "crate::ajustes::puesto")]
     pub secreto: Option<String>,
 }
 

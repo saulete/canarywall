@@ -20,7 +20,7 @@ use crate::cerrojo::Coge;
 pub const BASE62: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const ID: usize = 16;
 const FIRMA: usize = 32;
-const VIGENCIA: Duration = Duration::from_secs(24 * 3600);
+pub const VIGENCIA: Duration = Duration::from_secs(24 * 3600);
 const MAX_ENTREGAS: usize = 10_000;
 
 pub struct Secreto(Vec<u8>);

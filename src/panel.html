@@ -16,10 +16,18 @@
         <button id="sz-a" aria-pressed="true" aria-label="A: Texto normal">A</button>
         <button id="sz-ap" aria-pressed="false" aria-label="A+: Texto más grande" style="font-size:17px">A+</button>
       </div>
-      <div class="updated"><span id="actualizado">Cargando…</span> · <a href="/panel/en" lang="en" hreflang="en">English</a></div>
+      <div class="updated"><span id="actualizado">Cargando…</span> · <a id="idioma" href="/panel/en" lang="en" hreflang="en">English</a></div>
     </div>
   </header>
 
+  <div class="tabs" role="tablist" aria-label="Apartados del panel">
+    <button role="tab" id="t-vigilancia" aria-controls="p-vigilancia" aria-selected="true">Vigilancia</button>
+    <button role="tab" id="t-cebos" aria-controls="p-cebos" aria-selected="false" tabindex="-1">Cebos</button>
+    <button role="tab" id="t-config" aria-controls="p-config" aria-selected="false" tabindex="-1">Configuración</button>
+    <button role="tab" id="t-guia" aria-controls="p-guia" aria-selected="false" tabindex="-1">Guía</button>
+  </div>
+
+  <section role="tabpanel" id="p-vigilancia" aria-labelledby="t-vigilancia" tabindex="0">
   <div class="banner calm" id="aviso" hidden>
     <div class="ico" aria-hidden="true"></div>
     <div><div class="ttl"></div><div class="sub"></div></div>
@@ -43,11 +51,6 @@
     <table class="solo-lector"><caption>Toques por hora</caption><thead><tr><th scope="col">Hora</th><th scope="col">Toques</th></tr></thead><tbody id="horas"></tbody></table>
   </div>
 
-  <div class="card">
-    <h2>Qué le devolvió el muro <span class="hint">· pulsa un cebo para ver la respuesta que recibe el bot</span></h2>
-    <div class="rows decoys" id="decoys"></div>
-  </div>
-
   <div class="cols">
     <div class="card"><h2>Trampas más tocadas</h2><div class="tabla" id="trampas"></div></div>
     <div class="card"><h2>IPs más repetidas</h2><div class="tabla" id="ips"></div></div>
@@ -61,8 +64,42 @@
     <div class="rows" id="ultimos" role="group" aria-labelledby="t-toques"></div>
     <div class="more"><span class="count" id="cuantos" role="status"></span><button id="mas" hidden>Ver más</button></div>
   </div>
+  </section>
 
-  <p class="foot">El canario es una clave <span class="mono">sk-</span> de 51 caracteres, firmada con un secreto para que el muro reconozca las suyas sin guardar una lista. Cada visitante ve siempre la misma durante 24 horas. <b>Solo la clave <span class="mono">sk-…</span> dispara la alerta</b>, y solo si se usa contra un cebo del muro; las demás (BD, SMTP, AWS…) son de adorno. Las respuestas de esta página las genera el propio muro al abrirlas, con un canario de muestra; mirarlas no cuenta como toque. No se guarda lo que envían los bots.</p>
+  <section role="tabpanel" id="p-cebos" aria-labelledby="t-cebos" tabindex="0" hidden>
+  <div class="card">
+    <h2>Qué devuelve cada cebo <span class="hint">· pulsa uno para ver la respuesta que recibe el bot</span></h2>
+    <p class="nota"><span id="activos"></span> Los <b>inactivos</b> no se sirven a nadie: el bot recibe lo que diga la web, y por eso nunca salen en «Últimos toques».</p>
+    <div class="rows decoys" id="decoys"></div>
+  </div>
+  </section>
+
+  <section role="tabpanel" id="p-config" aria-labelledby="t-config" tabindex="0" hidden>
+  <div class="aviso"><p><b>Solo lectura.</b> Es la configuración con la que está funcionando el muro. Para cambiar algo, edita lo que dice cada línea y vuelve a desplegar.</p><p id="arranque" role="status"></p></div>
+  <div class="card"><h2>Cebos <span class="hint">· por familias</span></h2><dl class="ajustes" id="c-familias"></dl></div>
+  <div class="card"><h2>Rutas permitidas <span class="hint">· pasan siempre a la web: sin cebo, sin sondeo y sin límite</span></h2><dl class="ajustes" id="c-permitidas"></dl></div>
+  <div id="c-secciones"></div>
+  </section>
+
+  <section role="tabpanel" id="p-guia" aria-labelledby="t-guia" tabindex="0" hidden>
+  <div class="card guia">
+    <h2>Cómo funciona</h2>
+    <p>canarywall se pone delante de la web. El tráfico normal pasa tal cual. A quien busca ficheros que no debería le da un cebo, y lo apunta.</p>
+    <dl>
+      <div><dt>Cebo</dt><dd>Una respuesta falsa pero creíble en una ruta que solo busca un escáner, como <span class="mono">/.env</span>. Se enciende o se apaga por familias.</dd></div>
+      <div><dt>Canario</dt><dd>La clave falsa <span class="mono">sk-…</span> que va dentro de algunos cebos. El muro reconoce las suyas si alguien las usa. No abre nada: su único efecto es hacer saltar la alerta. Las demás claves (BD, SMTP, AWS…) son de adorno.</dd></div>
+      <div><dt>Alerta</dt><dd>Salta cuando alguien usa un canario contra el muro. Sale en los logs y, si está configurado, en un webhook.</dd></div>
+      <div><dt>Sondeo 404</dt><dd>Antes de servir un cebo, el muro pregunta a la web. Solo hay cebo si la web contesta que ahí no hay nada (404 o 410), así que no hace falta decirle qué páginas tienes.</dd></div>
+      <div><dt>Rutas permitidas</dt><dd>La <i>allowlist</i>: rutas que pasan siempre a la web, sin cebo, sin sondeo y sin límite de peticiones.</dd></div>
+      <div><dt>Goteo (tarpit)</dt><dd>Las copias y los volcados se entregan a gotas, para que el escáner pierda el tiempo.</dd></div>
+      <div><dt>Toque</dt><dd>Cada vez que un bot recibe un cebo. Se apunta cuándo, desde dónde y qué pidió, pero no lo que envía. La IP y el navegador se borran al cumplirse el plazo que verás en Configuración.</dd></div>
+      <div><dt>Este panel</dt><dd>Es de solo lectura y solo se abre desde el propio servidor, por un túnel. Las respuestas las genera el muro al abrirlas; mirarlas no cuenta como toque.</dd></div>
+    </dl>
+    <p>Instalarlo, configurarlo y todo lo demás está en el <a href="https://github.com/saulete/canarywall/blob/main/README.md" target="_blank" rel="noopener noreferrer">README del repositorio</a>.</p>
+  </div>
+  </section>
+
+  <footer class="foot"><span>canarywall · <a href="https://github.com/saulete/canarywall" target="_blank" rel="noopener noreferrer">GitHub</a></span><span>hecho por Saúl Rueda · <a href="https://saulrueda.com" target="_blank" rel="noopener noreferrer">saulrueda.com</a></span></footer>
 </main>
 
 <div class="tip" id="tip"></div>

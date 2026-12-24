@@ -179,18 +179,26 @@ igual "$(codigo $M/panel)" 404 "/panel no existe en el puerto público"
 echo "== Panel (puerto local)"
 curl -s -A '<script>alert(1)</script>' -o /dev/null $M/.env
 P=http://127.0.0.1:$PP
-curl -s $P/panel >"$T/panel.html"; curl -s $P/panel/datos >"$T/datos.json"; n=$(eventos "$E1")
-grep -q '/panel/panel.js' "$T/panel.html" && python3 - "$T/datos.json" "$P" <<'PY'
+curl -s $P/panel >"$T/panel.html"; curl -s $P/panel/datos >"$T/datos.json"; curl -s $P/panel/cebos >"$T/cebos.json"; n=$(eventos "$E1")
+grep -q '/panel/panel.js' "$T/panel.html" && python3 - "$T/datos.json" "$P" "$T/cebos.json" <<'PY'
 import base64, json, sys, urllib.parse, urllib.request
 d = json.load(open(sys.argv[1]))
 pide = lambda i: json.load(urllib.request.urlopen(sys.argv[2] + "/panel/cebo?id=" + urllib.parse.quote(i)))
-r = {c["id"]: pide(c["id"]) for c in d["cebos"]}
-apagados = [c["ruta"] for c in d["cebos"] if c["apagado"]]
-sys.exit(not (d["usos"] == 1 and "<script>" in d["ultimos"]["filas"][0]["navegador"] and apagados == ["/wp-login.php"]
+grupos = json.load(open(sys.argv[3]))["grupos"]
+cebos = [c for g in grupos for c in g["cebos"]]
+r = {c["id"]: pide(c["id"]) for c in cebos}
+inactivos = [g["donde"].split()[-1] for g in grupos if all(c["inactivo"] for c in g["cebos"])]
+sys.exit(not (d["usos"] == 1 and "<script>" in d["ultimos"]["filas"][0]["navegador"] and inactivos == ["login"]
               and b"LLM_API_KEY=sk-" in base64.b64decode(r["GET /.env"]["cuerpo"])
-              and all(r[c["id"]]["estado"] == c["estado"] for c in d["cebos"])))
+              and all(r[c["id"]]["estado"] == c["estado"] for c in cebos)))
 PY
-ok $? "cuentas, y la respuesta de cada cebo"
+ok $? "cuentas, la respuesta de cada cebo y los de login, inactivos"
+curl -s $P/panel/config | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+rutas = [(p["ruta"], p["donde"].split()[-1]) for p in d["permitidas"]]
+sys.exit(rutas[:3] != [("/publico.bak", "rutas"), ("/assets/*", "rutas"), ("re:/v[0-9]+/descargas/.*\\.bak", "rutas")] or len(rutas) != 10)'
+ok $? "la configuración que se ve es la cargada"
 igual "$(eventos "$E1")" "$n" "mirar los cebos en el panel no cuenta como toque"
 de 198.51.100.72 /.env >/dev/null; curl -s "http://127.0.0.1:$RPP/panel/toques" | python3 -c '
 import base64, json, sys, urllib.parse, urllib.request
@@ -200,9 +208,9 @@ r = json.load(urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/panel
 sys.exit(f["estado"] != 200 or f["ip"] != "198.51.100.72" or base64.b64decode(r["cuerpo"]) != open(sys.argv[2], "rb").read())' $RPP "$T/c2.txt"
 ok $? "desde un toque se ve lo que recibió ese bot, con su clave"
 curl -sI $P/panel/datos | grep -qi '^content-type: application/json'; ok $? "lo que mandan los bots sale como JSON, nunca como HTML"
-mal=0; for r in panel panel/datos panel/cebo panel/toques panel/toque panel/panel.js; do [ "$(codigo -H 'Host: malo.example' $P/$r) $(codigo -X POST $P/$r)" = "403 405" ] || mal=1; done
+mal=0; for r in panel panel/datos panel/cebos panel/cebo panel/config panel/toques panel/toque panel/panel.js; do [ "$(codigo -H 'Host: malo.example' $P/$r) $(codigo -X POST $P/$r)" = "403 405" ] || mal=1; done
 ok $mal "solo lectura y solo desde local"
-mal=0; for r in panel panel/datos panel/cebo; do curl -s "http://127.0.0.1:$RPP/$r?id=GET%20/.env" | grep -qF -e "$SO" -e secreto-de-la-demo && mal=1; done
+mal=0; for r in panel panel/datos panel/cebos panel/cebo panel/config; do curl -s "http://127.0.0.1:$RPP/$r?id=GET%20/.env" | grep -qF -e "$SO" -e secreto-de-la-demo -e "$W/webhook" && mal=1; done
 ok $mal "los secretos no salen en el panel"
 
 echo "== Detrás de Cloudflare y otro proxy"

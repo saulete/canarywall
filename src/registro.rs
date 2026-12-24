@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{cerrojo::Coge, origen::Fuente};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     fichero: String,

@@ -16,10 +16,18 @@
         <button id="sz-a" aria-pressed="true" aria-label="A: Normal text">A</button>
         <button id="sz-ap" aria-pressed="false" aria-label="A+: Larger text" style="font-size:17px">A+</button>
       </div>
-      <div class="updated"><span id="actualizado">Loading…</span> · <a href="/panel" lang="es" hreflang="es">Español</a></div>
+      <div class="updated"><span id="actualizado">Loading…</span> · <a id="idioma" href="/panel" lang="es" hreflang="es">Español</a></div>
     </div>
   </header>
 
+  <div class="tabs" role="tablist" aria-label="Panel sections">
+    <button role="tab" id="t-vigilancia" aria-controls="p-vigilancia" aria-selected="true">Monitoring</button>
+    <button role="tab" id="t-cebos" aria-controls="p-cebos" aria-selected="false" tabindex="-1">Decoys</button>
+    <button role="tab" id="t-config" aria-controls="p-config" aria-selected="false" tabindex="-1">Configuration</button>
+    <button role="tab" id="t-guia" aria-controls="p-guia" aria-selected="false" tabindex="-1">Guide</button>
+  </div>
+
+  <section role="tabpanel" id="p-vigilancia" aria-labelledby="t-vigilancia" tabindex="0">
   <div class="banner calm" id="aviso" hidden>
     <div class="ico" aria-hidden="true"></div>
     <div><div class="ttl"></div><div class="sub"></div></div>
@@ -43,11 +51,6 @@
     <table class="solo-lector"><caption>Hits per hour</caption><thead><tr><th scope="col">Time</th><th scope="col">Hits</th></tr></thead><tbody id="horas"></tbody></table>
   </div>
 
-  <div class="card">
-    <h2>What the wall returned <span class="hint">· click a decoy to see the response the bot gets</span></h2>
-    <div class="rows decoys" id="decoys"></div>
-  </div>
-
   <div class="cols">
     <div class="card"><h2>Most-hit traps</h2><div class="tabla" id="trampas"></div></div>
     <div class="card"><h2>Most frequent IPs</h2><div class="tabla" id="ips"></div></div>
@@ -61,8 +64,42 @@
     <div class="rows" id="ultimos" role="group" aria-labelledby="t-toques"></div>
     <div class="more"><span class="count" id="cuantos" role="status"></span><button id="mas" hidden>Show more</button></div>
   </div>
+  </section>
 
-  <p class="foot">The canary is a 51-character <span class="mono">sk-</span> key, signed with a secret so the wall recognises its own without storing a list. Each visitor always sees the same one for 24 hours. <b>Only the <span class="mono">sk-…</span> key fires the alert</b>, and only when used against one of the wall's decoys; the rest (DB, SMTP, AWS…) are for show. The wall itself generates the responses on this page when you open them, with a sample canary; looking at them doesn't count as a hit. What bots send is not stored.</p>
+  <section role="tabpanel" id="p-cebos" aria-labelledby="t-cebos" tabindex="0" hidden>
+  <div class="card">
+    <h2>What each decoy returns <span class="hint">· press one to see the response the bot gets</span></h2>
+    <p class="nota"><span id="activos"></span> <b>Inactive</b> decoys are served to nobody: the bot gets whatever the site says, so they never show up in “Latest hits”.</p>
+    <div class="rows decoys" id="decoys"></div>
+  </div>
+  </section>
+
+  <section role="tabpanel" id="p-config" aria-labelledby="t-config" tabindex="0" hidden>
+  <div class="aviso"><p><b>Read-only.</b> This is the configuration the wall is running with. To change something, edit what each line says and deploy again.</p><p id="arranque" role="status"></p></div>
+  <div class="card"><h2>Decoys <span class="hint">· by family</span></h2><dl class="ajustes" id="c-familias"></dl></div>
+  <div class="card"><h2>Allowed routes <span class="hint">· they always go to the site: no decoy, no probe, no rate limit</span></h2><dl class="ajustes" id="c-permitidas"></dl></div>
+  <div id="c-secciones"></div>
+  </section>
+
+  <section role="tabpanel" id="p-guia" aria-labelledby="t-guia" tabindex="0" hidden>
+  <div class="card guia">
+    <h2>How it works</h2>
+    <p>canarywall sits in front of the site. Normal traffic goes straight through. Whoever looks for files they shouldn’t gets a decoy, and it is logged.</p>
+    <dl>
+      <div><dt>Decoy</dt><dd>A fake but believable response on a route only a scanner looks for, such as <span class="mono">/.env</span>. Decoys are turned on or off by family.</dd></div>
+      <div><dt>Canary</dt><dd>The fake <span class="mono">sk-…</span> key inside some decoys. The wall recognises its own if anyone uses them. It opens nothing: its only effect is to fire the alert. The other keys (DB, SMTP, AWS…) are for show.</dd></div>
+      <div><dt>Alert</dt><dd>Fires when someone uses a canary against the wall. It goes to the logs and, if configured, to a webhook.</dd></div>
+      <div><dt>404 probe</dt><dd>Before serving a decoy, the wall asks the site. There is only a decoy if the site says nothing is there (404 or 410), so you don’t have to tell it which pages you have.</dd></div>
+      <div><dt>Allowed routes</dt><dd>The allowlist: routes that always go to the site, with no decoy, no probe and no rate limit.</dd></div>
+      <div><dt>Drip (tarpit)</dt><dd>Backups and dumps are served in small drips, to waste the scanner’s time.</dd></div>
+      <div><dt>Hit</dt><dd>Each time a bot gets a decoy. We log when, from where and what it asked for, but not what it sends. The IP and user agent are deleted after the period shown in Configuration.</dd></div>
+      <div><dt>This panel</dt><dd>It is read-only and only opens from the server itself, through a tunnel. The wall generates the responses when you open them; looking does not count as a hit.</dd></div>
+    </dl>
+    <p>Installing it, configuring it and everything else is in the <a href="https://github.com/saulete/canarywall/blob/main/README.en.md" target="_blank" rel="noopener noreferrer">repository README</a>.</p>
+  </div>
+  </section>
+
+  <footer class="foot"><span>canarywall · <a href="https://github.com/saulete/canarywall" target="_blank" rel="noopener noreferrer">GitHub</a></span><span>made by Saúl Rueda · <a href="https://saulrueda.com" target="_blank" rel="noopener noreferrer">saulrueda.com</a></span></footer>
 </main>
 
 <div class="tip" id="tip"></div>

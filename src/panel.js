@@ -12,7 +12,10 @@
   const ES = {
     lang: 'es', decimal: ',', hora: 'Hora', ruta: 'Ruta', toques: 'Toques', verificada: 'Verificada', conexion: 'Conexión',
     metodo: 'Método', navegador: 'Navegador', clave: 'Clave presentada', mordio: 'Cebo que mordió', si: 'sí', no: 'no',
-    directa: 'directa', ver: 'ver →', gotas: 'a gotas', apagado: 'apagado en producción',
+    directa: 'directa', ver: 'ver →', gotas: 'a gotas', activo: 'activo', inactivo: 'inactivo',
+    cuantosActivos: (n, total) => `${n} activos de ${total}.`,
+    arranque: (h, v) => `En marcha desde ${h} · versión ${v}`, defecto: 'por defecto', deSerie: 'de serie', propia: 'trampa propia',
+    nRutas: (n) => `${n} rutas o patrones`,
     actualizado: (h, desde) => `Actualizado ${h} · ${desde ? `datos desde ${desde} · ` : ''}recarga para ver eventos nuevos`,
     usadas: (n) => (n === 1 ? 'Una clave falsa fue usada en las últimas 24 h' : `Las claves falsas se usaron ${n} veces en las últimas 24 h`),
     quien: (n, h, ip) => `${n === 1 ? 'Alguien usó un canario' : 'La última vez, alguien usó un canario'} (${h})${ip && ` desde ${ip}`}. No abre nada real; su único efecto es disparar esta alerta.`,
@@ -31,14 +34,18 @@
     sinToques: 'Cada barra es una hora. Sin toques en las últimas 24 horas.',
     cargando: 'Cargando respuesta…', fallo: 'No se ha podido pedir la respuesta. ¿Sigue abierto el túnel?',
     falloDatos: 'No se han podido cargar los datos. ¿Sigue abierto el túnel? Recarga la página.',
-    sinTipo: 'sin tipo', notaApagado: ' Apagado en producción: allí esta ruta da el 404 de la web.',
+    sinTipo: 'sin tipo', apagada: ' Este cebo está inactivo: el bot no recibe esto, sino lo que diga la web, y no cuenta como toque.',
+    permitida: ' Este cebo está inactivo: la ruta está permitida, pasa siempre a la web y no cuenta como toque.',
     goteo: (b, s, total) => ` Se entrega a gotas (tarpit): ${b} bytes cada ${s} s, para que el escáner pierda el tiempo. Este tarda unos ${total} s.`,
     renderizado: 'Ver renderizado', codigo: 'Ver código', reproducir: '▶ Reproducir a gotas', entera: 'Ver entera', completo: 'completo',
   };
   const EN = {
     lang: 'en', decimal: '.', hora: 'Time', ruta: 'Route', toques: 'Hits', verificada: 'Verified', conexion: 'Connection',
     metodo: 'Method', navegador: 'User agent', clave: 'Key presented', mordio: 'Decoy it bit', si: 'yes', no: 'no',
-    directa: 'direct', ver: 'view →', gotas: 'dripped', apagado: 'off in production',
+    directa: 'direct', ver: 'view →', gotas: 'dripped', activo: 'active', inactivo: 'inactive',
+    cuantosActivos: (n, total) => `${n} of ${total} active.`,
+    arranque: (h, v) => `Running since ${h} · version ${v}`, defecto: 'default', deSerie: 'built in', propia: 'custom trap',
+    nRutas: (n) => `${n} routes or patterns`,
     actualizado: (h, desde) => `Updated ${h} · ${desde ? `data since ${desde} · ` : ''}reload to see new events`,
     usadas: (n) => (n === 1 ? 'A fake key was used in the last 24 h' : `Fake keys were used ${n} times in the last 24 h`),
     quien: (n, h, ip) => `${n === 1 ? 'Someone used a canary' : 'Last time, someone used a canary'} (${h})${ip && ` from ${ip}`}. It opens nothing real; its only effect is to fire this alert.`,
@@ -57,7 +64,8 @@
     sinToques: 'Each bar is one hour. No hits in the last 24 hours.',
     cargando: 'Loading response…', fallo: 'Could not fetch the response. Is the tunnel still open?',
     falloDatos: 'Could not load the data. Is the tunnel still open? Reload the page.',
-    sinTipo: 'no type', notaApagado: " Off in production: there, this route returns the site's 404.",
+    sinTipo: 'no type', apagada: ' This decoy is inactive: the bot doesn’t get this but whatever the site says, and it is not a hit.',
+    permitida: ' This decoy is inactive: the route is allowed, always goes to the site and is not a hit.',
     goteo: (b, s, total) => ` Served as a drip (tarpit): ${b} bytes every ${s} s, to waste the scanner's time. This one takes about ${total} s.`,
     renderizado: 'Render', codigo: 'View code', reproducir: '▶ Replay drip', entera: 'View whole', completo: 'complete',
   };
@@ -139,7 +147,6 @@
     $('ips-distintas').textContent = num(d.ips_distintas);
 
     grafico(d.horas);
-    cebos(d.cebos);
 
     tabla('trampas', [T.ruta, T.toques], d.trampas.map(([r, n]) => [['mono', r], ['num', num(n)]]), T.ninguna);
     tabla('ips', ['IP', T.toques, T.verificada],
@@ -256,22 +263,95 @@
 
   const claseEstado = (n) => (n === 200 ? 'st ok2' : n === 429 ? 'st warn' : 'st');
 
-  function cebos(lista) {
+  function cebos(d) {
+    $('activos').textContent = T.cuantosActivos(d.activos, d.total);
     const caja = $('decoys');
     caja.replaceChildren();
-    let grupo = '';
-    for (const c of lista) {
-      if (c.grupo !== grupo) caja.append(crea('h3', '', (grupo = c.grupo)));
-      const b = crea('button', c.apagado ? 'row apagado' : 'row');
-      const ruta = crea('span', 'route', `${c.metodo} ${c.ruta}`);
-      if (c.apagado) ruta.append(crea('span', 'off', T.apagado));
-      const que = c.que + (c.gotea ? ` · ${T.gotas}` : '');
-      b.setAttribute('aria-haspopup', 'dialog');
-      b.append(ruta, ' ', crea('span', 'what', que), ' ', crea('span', claseEstado(c.estado), c.estado), ' ', crea('span', 'go', T.ver));
-      b.addEventListener('click', () => abre(`${c.metodo} ${c.ruta}`, `/panel/cebo?lang=${T.lang}&id=${encodeURIComponent(c.id)}`, b));
-      caja.append(b);
+    for (const g of d.grupos) {
+      const h = crea('h3');
+      h.append(crea('span', '', g.nombre), ' ', crea('span', 'donde', g.donde));
+      caja.append(h);
+      for (const c of g.cebos) {
+        const b = crea('button', c.inactivo ? 'row apagado' : 'row');
+        b.setAttribute('aria-haspopup', 'dialog');
+        const piezas = [crea('span', 'route', `${c.metodo} ${c.ruta}`), crea('span', 'what', c.que + (c.gotea ? ` · ${T.gotas}` : '')),
+          activo(!c.inactivo), crea('span', claseEstado(c.estado), c.estado), crea('span', 'go', T.ver)];
+        for (const p of piezas) b.append(p, ' ');
+        b.addEventListener('click', () => abre(`${c.metodo} ${c.ruta}`, `/panel/cebo?lang=${T.lang}&id=${encodeURIComponent(c.id)}`, b));
+        caja.append(b);
+      }
     }
   }
+
+  function activo(si) {
+    const p = pastilla(si, T.activo, T.inactivo);
+    if (!si) p.classList.add('off');
+    return p;
+  }
+
+  // --- Configuración: el muro la manda ya redactada; aquí solo se coloca.
+  function ajuste(nombre, valor, nota, donde, claseNombre) {
+    const f = crea('div'), v = crea('dd', 'valor');
+    v.append(valor);
+    if (nota) v.append(' ', crea('small', '', `(${nota})`));
+    f.append(crea('dt', claseNombre, nombre), v, crea('dd', 'donde', donde));
+    return f;
+  }
+
+  function config(d) {
+    $('arranque').textContent = T.arranque(hora(d.arranque), d.version);
+    $('c-familias').replaceChildren(
+      ...d.familias.map((f) => ajuste(f.nombre, activo(f.activa), T.nRutas(f.rutas), f.donde)),
+      ...d.propias.map((t) => ajuste(t.ruta, activo(true), `${T.propia}: ${t.cebo}`, `${d.fichero} → [[trampa]]`, 'mono')));
+    $('c-permitidas').replaceChildren(
+      ...d.permitidas.map((p) => ajuste(p.ruta, p.tipo, p.de_serie && T.deSerie, p.donde, 'mono')));
+    $('c-secciones').replaceChildren(...d.secciones.map((s) => {
+      const c = crea('div', 'card'), l = crea('dl', 'ajustes');
+      l.append(...s.ajustes.map((a) => ajuste(a.nombre, a.valor, a.fuente === 'defecto' && T.defecto, a.donde)));
+      c.append(crea('h2', '', s.nombre), l);
+      return c;
+    }));
+  }
+
+  // --- Pestañas. La de la dirección (#cebos) se conserva al recargar y al cambiar de idioma.
+  const pestanas = [...document.querySelectorAll('[role="tab"]')];
+  const nombre = (t) => t.id.slice(2);
+  // Lo que no es Vigilancia se pide la primera vez que se abre.
+  const pendiente = { cebos: ['/panel/cebos', cebos, 'activos'], config: ['/panel/config', config, 'arranque'] };
+  async function elige(t, enfoca) {
+    const n = nombre(t), idioma = $('idioma');
+    for (const p of pestanas) {
+      const si = p === t;
+      p.setAttribute('aria-selected', si);
+      p.tabIndex = si ? 0 : -1;
+      $('p-' + nombre(p)).hidden = !si;
+    }
+    if (enfoca) t.focus();
+    history.replaceState(null, '', '#' + n);
+    idioma.href = idioma.pathname + '#' + n;
+    // El gráfico se dibuja al ancho que tenga: escondido no tiene ninguno.
+    if (n === 'vigilancia') dispatchEvent(new Event('resize'));
+    if (!pendiente[n]) return;
+    const [url, pon, estado] = pendiente[n];
+    delete pendiente[n];
+    try {
+      pon(await pide(`${url}?lang=${T.lang}`));
+    } catch {
+      pendiente[n] = [url, pon, estado];
+      $(estado).textContent = T.falloDatos;
+    }
+  }
+  const deLaDireccion = () => pestanas.find((t) => '#' + nombre(t) === location.hash);
+  pestanas.forEach((t, i) => {
+    t.addEventListener('click', () => elige(t));
+    t.addEventListener('keydown', (e) => {
+      const a = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: -1 }[e.key];
+      if (a === undefined || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      elige(pestanas.at(a % pestanas.length), true);
+    });
+  });
+  addEventListener('hashchange', () => { const t = deLaDireccion(); if (t) elige(t); });
 
   // --- La respuesta de un cebo
   const modal = $('modal'), cuerpo = $('m-body'), marco = $('m-frame');
@@ -323,8 +403,8 @@
     const texto = d.sin_cuerpo ? T[d.sin_cuerpo] : zip ? abreZip(bytes) : new TextDecoder().decode(bytes);
     $('m-kind').textContent = d.tipo.split(';')[0] || T.sinTipo;
     $('m-ctx').textContent = `${d.estado} · ${d.que}` + (d.goteo ? ` · ${T.gotas} (tarpit)` : '')
-      + (d.apagado ? ` · ${T.apagado}` : '') + (d.sin_cuerpo ? ` · ${T.sinCuerpo}` : '');
-    $('m-note').textContent = d.nota + (d.apagado ? T.notaApagado : '') + (toque && d.goteo ? T.goteoVisto : '')
+      + (d.inactivo ? ` · ${T.inactivo}` : '') + (d.sin_cuerpo ? ` · ${T.sinCuerpo}` : '');
+    $('m-note').textContent = d.nota + (d.inactivo ? T[d.inactivo] : '') + (toque && d.goteo ? T.goteoVisto : '')
       + (d.otra_version ? T.otraVersion : '');
     let explica = d.explica;
     if (d.goteo) {
@@ -393,7 +473,8 @@
     if (!r.ok) throw new Error(r.status);
     return r.json();
   }
-  pide(`/panel/datos?lang=${T.lang}`).then(pinta).catch(() => {
+  elige(deLaDireccion() || pestanas[0]);
+  pide('/panel/datos').then(pinta).catch(() => {
     $('actualizado').textContent = T.falloDatos;
   });
 })();

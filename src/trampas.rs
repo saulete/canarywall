@@ -12,7 +12,7 @@ use axum::{
     response::Response,
 };
 use futures_util::stream;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -20,7 +20,7 @@ use crate::{
     alerta::Alerta,
     canario::{Entregas, Secreto},
     cerrojo::Coge,
-    catalogo::{Cebo, Contexto, Familias, Respuesta},
+    catalogo::{self, Cebo, Contexto, Familias, Respuesta},
     origen::{junta, Origen},
     patrones::{normaliza, Patron},
     registro::{Evento, Registro},
@@ -28,11 +28,11 @@ use crate::{
 
 /// Una ruta que ha contestado algo distinto de 404 no lleva cebo en este tiempo, aunque luego
 /// dé algún 404: es una ruta real (una API que no encuentra un elemento, una página con sesión).
-const VIVA: Duration = Duration::from_secs(24 * 3600);
+pub const VIVA: Duration = Duration::from_secs(24 * 3600);
 const MAX_CACHE: usize = 10_000;
 
 /// Trampa añadida en la config, aparte del catálogo.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Extra {
     ruta: String,
@@ -41,7 +41,7 @@ pub struct Extra {
     tarpit: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Sondeo {
     /// Cuánto se recuerda que una ruta da 404. Una página nueva puede tardar esto en verse
@@ -55,7 +55,7 @@ impl Default for Sondeo {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Tarpit {
     trozo_bytes: usize,
@@ -342,7 +342,7 @@ impl Trampas {
     }
 
     /// Lo que recibiría un bot, para el panel: ni se registra ni avisa, y el canario no es de nadie.
-    /// Sin trampa activa, el acceso de WordPress, que viene apagado.
+    /// Sin trampa activa, lo que daría con su familia encendida. `None`: no está en el catálogo.
     pub fn muestra(
         &self,
         trampa: Option<usize>,
@@ -350,9 +350,11 @@ impl Trampas {
         ruta: &str,
         host: &str,
         con_canario: bool,
-    ) -> (Respuesta, Option<Value>) {
-        let t = trampa.map(|i| &self.lista[i]);
-        let (cebo, gotea) = t.map_or((Cebo::Wordpress, true), |t| (t.cebo, t.tarpit));
+    ) -> Option<(Respuesta, Option<Value>)> {
+        let (cebo, gotea) = match trampa {
+            Some(i) => (self.lista[i].cebo, self.lista[i].tarpit),
+            None => catalogo::cebo_de(ruta)?,
+        };
         let canario = self.secreto.nuevo_canario();
         let v = Visita {
             metodo: metodo.parse().unwrap_or_default(),
@@ -362,7 +364,7 @@ impl Trampas {
             clave: con_canario.then(|| canario.clone()),
             trae_canario: con_canario,
         };
-        (self.prepara(cebo, &v, &canario), gotea.then(|| self.goteo()))
+        Some((self.prepara(cebo, &v, &canario), gotea.then(|| self.goteo())))
     }
 
     /// Suelta el cuerpo a trocitos; la plaza se libera al acabar o si el cliente se va.

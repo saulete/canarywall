@@ -16,6 +16,7 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 
 use crate::{
+    ajustes::{Ajustes, FAMILIAS},
     catalogo::Respuesta,
     registro::{Evento, Registro},
     trampas::Trampas,
@@ -23,12 +24,12 @@ use crate::{
 };
 
 /// En español y en inglés.
-type Texto = [&'static str; 2];
-const ES: usize = 0;
-const EN: usize = 1;
+pub type Texto = [&'static str; 2];
+pub const ES: usize = 0;
+pub const EN: usize = 1;
 
 struct Muestra {
-    grupo: Texto,
+    familia: &'static str,
     metodo: &'static str,
     ruta: &'static str,
     /// El visitante presenta una clave de las nuestras.
@@ -45,20 +46,20 @@ impl Muestra {
 }
 
 const fn m(
-    grupo: Texto,
+    familia: &'static str,
     ruta: &'static str,
     que: Texto,
     explica: Texto,
     nota: Texto,
 ) -> Muestra {
-    Muestra { grupo, metodo: "GET", ruta, con_canario: false, que, explica, nota }
+    Muestra { familia, metodo: "GET", ruta, con_canario: false, que, explica, nota }
 }
 
-const CLAVES: Texto = ["Ficheros con claves", "Files with keys"];
-const COPIAS: Texto = ["Copias y volcados", "Backups and dumps"];
-const NUBE: Texto = ["Nube y servidores", "Cloud and servers"];
-const IA: Texto = ["Falso gateway de IA", "Fake AI gateway"];
-const LOGIN: Texto = ["Formularios de acceso", "Login forms"];
+const CLAVES: &str = "secretos";
+const COPIAS: &str = "copias";
+const NUBE: &str = "nube";
+const IA: &str = "ia";
+const LOGIN: &str = "login";
 const CANARIO: Texto = ["Todo es falso. La clave sk-… es un canario: si alguien la usa contra el muro, salta la alerta. Lo demás es de adorno.", "It is all fake. The sk-… key is a canary: if anyone uses it against the wall, the alert fires. The rest is for show."];
 const ADORNO: Texto = ["Todo es falso y de adorno: no lleva canario, así que usarlo no avisa. Queda registrado que lo pidieron.", "All fake and for show: there is no canary, so using it raises no alert. The request itself is logged."];
 
@@ -160,7 +161,7 @@ const MUESTRAS: &[Muestra] = &[
     m(IA, "/.well-known/ai-plugin.json", ["Ficha de plugin de IA", "AI plugin manifest"],
         ["La ficha con la que un asistente descubre una API. Apunta al falso gateway.", "The manifest an assistant uses to discover an API. It points to the fake gateway."],
         ["No lleva claves: solo dirige a los agentes hacia el gateway.", "No keys here: it just steers agents to the gateway."]),
-    m(LOGIN, WP, ["Login falso de WordPress", "Fake WordPress login"],
+    m(LOGIN, "/wp-login.php", ["Login falso de WordPress", "Fake WordPress login"],
         ["Una página que imita el acceso a WordPress, con los mismos nombres de campos para que un bot la reconozca. Pulsa «Ver renderizado» para verla como la vería él.", "A page mimicking the WordPress login, with the same field names so a bot recognises it. Press “Render” to see it as the bot would."],
         ["No se guarda lo que se envía.", "Nothing submitted is stored."]),
     m(LOGIN, "/wp-admin", ["Login falso, por /wp-admin", "Fake login, via /wp-admin"],
@@ -177,9 +178,6 @@ const MUESTRAS: &[Muestra] = &[
         ["No se guarda lo que se envía.", "Nothing submitted is stored."]),
 ];
 
-/// Se enseña aunque esté apagado, dicho bien claro.
-const WP: &str = "/wp-login.php";
-
 pub fn rutas(muro: Arc<Muro>, registro: Arc<Registro>) -> Router {
     let estatico = |tipo, cuerpo: &'static str| get(move || async move { ([(header::CONTENT_TYPE, tipo)], cuerpo) });
     Router::new()
@@ -188,7 +186,9 @@ pub fn rutas(muro: Arc<Muro>, registro: Arc<Registro>) -> Router {
         .route("/panel/panel.css", estatico("text/css; charset=utf-8", include_str!("panel.css")))
         .route("/panel/panel.js", estatico("text/javascript; charset=utf-8", include_str!("panel.js")))
         .route("/panel/datos", get(ver_datos))
+        .route("/panel/cebos", get(ver_cebos))
         .route("/panel/cebo", get(ver_cebo))
+        .route("/panel/config", get(ver_config))
         .route("/panel/toques", get(ver_toques))
         .route("/panel/toque", get(ver_toque))
         .layer(middleware::from_fn(solo_local))
@@ -214,8 +214,17 @@ async fn con_eventos(
     }
 }
 
-async fn ver_datos(State(s): Estado, Query(q): Consulta) -> Response {
-    con_eventos(s, move |m, ev| Some(datos(ev, &m.trampas, &|r| m.permitida(r), Utc::now(), idioma(&q)))).await
+async fn ver_datos(State(s): Estado) -> Response {
+    con_eventos(s, move |_, ev| Some(datos(ev, Utc::now()))).await
+}
+
+async fn ver_cebos(State(s): Estado, Query(q): Consulta) -> Response {
+    con_eventos(s, move |m, ev| Some(cebos(ev, &m.trampas, &|r| m.permitida(r), &m.ajustes, idioma(&q)))).await
+}
+
+/// Es la configuración con la que ha arrancado: hasta el próximo despliegue no cambia.
+async fn ver_config(State((muro, _)): Estado, Query(q): Consulta) -> Response {
+    Json(muro.ajustes.vista(&muro.permitidas, idioma(&q))).into_response()
 }
 
 async fn ver_toques(State(s): Estado, Query(q): Consulta) -> Response {
@@ -253,18 +262,21 @@ async fn solo_local(req: Request, next: Next) -> Response {
 
 /// Lo que contesta el muro, hecho por el mismo código que atiende a los bots. No registra ni avisa.
 fn muestra(m: &Muestra, ev: &[Evento], t: &Trampas, permitida: &dyn Fn(&str) -> bool) -> Option<Cebado> {
-    let activa = t.busca(m.ruta).filter(|_| !permitida(m.ruta));
-    if activa.is_none() && m.ruta != WP {
-        return None;
-    }
-    let (r, goteo) = t.muestra(activa, m.metodo, m.ruta, anfitrion(ev), m.con_canario);
-    Some(Cebado { r, goteo, apagado: activa.is_none() })
+    let trampa = t.busca(m.ruta);
+    let (r, goteo) = t.muestra(trampa, m.metodo, m.ruta, anfitrion(ev), m.con_canario)?;
+    let inactivo = match () {
+        _ if permitida(m.ruta) => Some("permitida"),
+        _ if trampa.is_none() => Some("apagada"),
+        _ => None,
+    };
+    Some(Cebado { r, goteo, inactivo })
 }
 
 struct Cebado {
     r: Respuesta,
     goteo: Option<Value>,
-    apagado: bool,
+    /// Por qué no se sirve: su familia está apagada o la ruta está permitida.
+    inactivo: Option<&'static str>,
 }
 
 fn cebo(id: &str, ev: &[Evento], t: &Trampas, permitida: &dyn Fn(&str) -> bool, l: usize) -> Option<Value> {
@@ -275,14 +287,38 @@ fn cebo(id: &str, ev: &[Evento], t: &Trampas, permitida: &dyn Fn(&str) -> bool, 
         "tipo": c.r.tipo,
         "cuerpo": BASE64_STANDARD.encode(&c.r.cuerpo),
         "goteo": c.goteo,
-        "apagado": c.apagado,
+        "inactivo": c.inactivo,
         "que": m.que[l],
         "explica": m.explica[l],
         "nota": m.nota[l],
     }))
 }
 
-fn datos(ev: &[Evento], t: &Trampas, permitida: &dyn Fn(&str) -> bool, ahora: DateTime<Utc>, l: usize) -> Value {
+/// Todo el catálogo por familias, con los que no se sirven: así se entiende por qué no salen en los toques.
+fn cebos(ev: &[Evento], t: &Trampas, permitida: &dyn Fn(&str) -> bool, a: &Ajustes, l: usize) -> Value {
+    let mut activos = 0;
+    let grupos: Vec<Value> = FAMILIAS
+        .iter()
+        .map(|(familia, nombre)| {
+            let cebos: Vec<Value> = MUESTRAS
+                .iter()
+                .filter(|m| m.familia == *familia)
+                .filter_map(|m| {
+                    let c = muestra(m, ev, t, permitida)?;
+                    activos += usize::from(c.inactivo.is_none());
+                    Some(json!({
+                        "id": m.id(), "metodo": m.metodo, "ruta": m.ruta, "que": m.que[l],
+                        "estado": c.r.estado.as_u16(), "gotea": c.goteo.is_some(), "inactivo": c.inactivo,
+                    }))
+                })
+                .collect();
+            json!({ "nombre": nombre[l], "donde": a.donde(&format!("cebos.{familia}")), "cebos": cebos })
+        })
+        .collect();
+    json!({ "grupos": grupos, "activos": activos, "total": MUESTRAS.len() })
+}
+
+fn datos(ev: &[Evento], ahora: DateTime<Utc>) -> Value {
     let hora = |e: &Evento| DateTime::parse_from_rfc3339(&e.hora).ok().map(|h| h.timestamp());
     let ahora = ahora.timestamp();
     let primera = ahora - ahora.rem_euclid(3600) - 23 * 3600;
@@ -295,16 +331,6 @@ fn datos(ev: &[Evento], t: &Trampas, permitida: &dyn Fn(&str) -> bool, ahora: Da
     let usados = || ev.iter().rev().filter(|e| e.canario_usado);
     let con_ip = || ev.iter().filter(|e| !e.ip.is_empty());
     let ips = ranking(con_ip().map(|e| e.ip.as_str()));
-    let cebos: Vec<Value> = MUESTRAS
-        .iter()
-        .filter_map(|m| {
-            let c = muestra(m, ev, t, permitida)?;
-            Some(json!({
-                "id": m.id(), "grupo": m.grupo[l], "metodo": m.metodo, "ruta": m.ruta, "que": m.que[l],
-                "estado": c.r.estado.as_u16(), "gotea": c.goteo.is_some(), "apagado": c.apagado,
-            }))
-        })
-        .collect();
     json!({
         "desde": ev.first().map(|e| &e.hora),
         "toques": ev.len(),
@@ -313,7 +339,6 @@ fn datos(ev: &[Evento], t: &Trampas, permitida: &dyn Fn(&str) -> bool, ahora: Da
         "usos_24h": usados().filter(|e| hora(e).is_some_and(|h| h > ahora - 24 * 3600)).count(),
         "ips_distintas": ips.len(),
         "horas": horas.iter().zip(0..).map(|(n, i)| json!({ "inicio": primera + i * 3600, "toques": n })).collect::<Vec<_>>(),
-        "cebos": cebos,
         "trampas": ranking(ev.iter().map(ruta)).into_iter().take(10).collect::<Vec<_>>(),
         "ips": ips.iter().take(10).map(|(ip, n)| json!({
             "ip": ip, "toques": n, "verificada": con_ip().filter(|e| e.ip == *ip).all(|e| e.ip_verificada),
@@ -499,16 +524,57 @@ mod tests {
         }
     }
 
+    fn ajustes() -> Ajustes {
+        Ajustes::new(&Default::default(), crate::ajustes::Procedencia::new("muro.toml", &Default::default()))
+    }
+
     #[test]
-    fn solo_salen_los_activos_y_el_login_dice_que_esta_apagado() {
+    fn salen_todos_y_cada_uno_dice_si_se_sirve() {
         let (t, ..) = trampas("nube = false");
-        let v = datos(&[], &t, &|r| r == "/config.json", Utc::now(), ES);
-        let cebos = v["cebos"].as_array().unwrap();
-        let hay = |r: &str| cebos.iter().find(|c| c["ruta"] == r);
-        assert!(hay("/.env").is_some_and(|c| c["apagado"] == false));
-        assert!(hay("/wp-login.php").is_some_and(|c| c["apagado"] == true));
-        assert!(hay("/.aws/credentials").is_none() && hay("/config.json").is_none() && hay("/admin").is_none());
-        assert!(cebo("/.aws/credentials", &[], &t, &NADIE, ES).is_none());
+        let v = cebos(&[], &t, &|r| r == "/config.json", &ajustes(), ES);
+        let grupos = v["grupos"].as_array().unwrap();
+        let todos: Vec<&Value> = grupos.iter().flat_map(|g| g["cebos"].as_array().unwrap()).collect();
+        assert_eq!((todos.len(), &v["total"]), (MUESTRAS.len(), &json!(MUESTRAS.len())));
+        let inactivo = |r: &str| &todos.iter().find(|c| c["ruta"] == r).unwrap()["inactivo"];
+        assert_eq!(inactivo("/.env"), &Value::Null);
+        assert_eq!(inactivo("/wp-login.php"), "apagada");
+        assert_eq!(inactivo("/.aws/credentials"), "apagada");
+        assert_eq!(inactivo("/config.json"), "permitida");
+        assert_eq!(v["activos"], todos.iter().filter(|c| c["inactivo"].is_null()).count());
+        assert_eq!((&grupos[4]["nombre"], &grupos[4]["donde"]), (&json!("Formularios de acceso"), &json!("muro.toml → [cebos] login")));
+        // El inactivo se puede mirar y es lo que daría encendido.
+        let aws = cebo("GET /.aws/credentials", &[], &t, &NADIE, ES).unwrap();
+        assert!(aws["inactivo"] == "apagada" && cuerpo(&aws).contains("aws_access_key_id"));
+        let consola = cebo("GET /admin", &[], &t, &NADIE, ES).unwrap();
+        assert!(!cuerpo(&consola).contains("WordPress"));
+    }
+
+    #[test]
+    fn un_cebo_inactivo_no_tiene_trampa_que_pueda_dejar_un_toque() {
+        let (t, ..) = trampas("");
+        let v = cebos(&[], &t, &NADIE, &ajustes(), ES);
+        for c in v["grupos"].as_array().unwrap().iter().flat_map(|g| g["cebos"].as_array().unwrap()) {
+            assert_eq!(c["inactivo"].is_null(), t.busca(c["ruta"].as_str().unwrap()).is_some(), "{c}");
+        }
+    }
+
+    #[test]
+    fn cada_muestra_esta_en_su_familia() {
+        for m in MUESTRAS {
+            let (lista, _) = crate::catalogo::familia(m.familia).unwrap();
+            let casa = |p: &str| crate::patrones::Patron::new(p).unwrap().casa(&m.ruta.to_lowercase());
+            assert!(lista.iter().any(|(p, _)| casa(p)), "{}", m.ruta);
+        }
+    }
+
+    #[test]
+    fn enlaces_y_autor_en_las_dos_paginas() {
+        for h in [include_str!("panel.html"), include_str!("panel.en.html")] {
+            assert!(h.contains(concat!("href=\"", env!("CARGO_PKG_REPOSITORY"), "\"")));
+            assert!(h.contains(env!("CARGO_PKG_REPOSITORY")) && h.contains("README"));
+            assert!(h.contains("Saúl Rueda") && h.contains("href=\"https://saulrueda.com\""));
+            assert!(!h.contains('@') && !h.contains("mailto:"));
+        }
     }
 
     #[test]
@@ -541,21 +607,20 @@ mod tests {
         for m in MUESTRAS {
             assert!(cebo(&m.id(), &[], &t, &NADIE, ES).is_some(), "{}", m.id());
         }
-        datos(&[], &t, &NADIE, Utc::now(), ES);
+        cebos(&[], &t, &NADIE, &ajustes(), ES);
         assert!(registro.eventos().is_empty());
         assert_eq!(std::fs::read_to_string(fichero).unwrap(), "");
     }
 
     #[test]
     fn cuentas_del_panel() {
-        let (t, ..) = trampas("");
         let mut usado = evento(TimeDelta::minutes(1), "203.0.113.1", true, "/llm/*", "/llm/v1/x?a=1");
         usado.canario_usado = true;
         let mut entregado = evento(TimeDelta::hours(30), "203.0.113.1", true, "/.env", "/.env");
         entregado.canario = Some("sk-x".into());
         let anonimo = evento(TimeDelta::days(20), "", false, "/.env", "/.env");
         let mezcla = evento(TimeDelta::minutes(2), "203.0.113.2", false, "/.env", "/.env?z=2");
-        let v = datos(&[anonimo, entregado, mezcla, usado], &t, &NADIE, Utc::now(), ES);
+        let v = datos(&[anonimo, entregado, mezcla, usado], Utc::now());
         assert_eq!(
             [&v["toques"], &v["entregados"], &v["usos"], &v["usos_24h"], &v["ips_distintas"]],
             [4, 1, 1, 1, 2].map(|n| json!(n)).each_ref()
@@ -585,12 +650,13 @@ mod tests {
     fn todo_esta_en_los_dos_idiomas() {
         let (t, ..) = trampas("login = true");
         for m in MUESTRAS {
-            for texto in [m.grupo, m.que, m.explica, m.nota] {
+            for texto in [m.que, m.explica, m.nota] {
                 assert!(!texto[ES].is_empty() && !texto[EN].is_empty() && texto[ES] != texto[EN], "{texto:?}");
             }
         }
-        let en = datos(&[], &t, &NADIE, Utc::now(), EN);
-        assert_eq!(en["cebos"][0]["que"], "Decoy with fake keys");
+        let en = cebos(&[], &t, &NADIE, &ajustes(), EN);
+        assert_eq!(en["grupos"][0]["cebos"][0]["que"], "Decoy with fake keys");
+        assert_eq!(en["grupos"][0]["nombre"], "Files with keys");
         assert_eq!(cebo("GET /.env", &[], &t, &NADIE, EN).unwrap()["que"], "Decoy with fake keys");
         // Las dos páginas tienen las mismas piezas: el código es uno.
         let ids = |h: &str| h.split("id=\"").skip(1).map(|x| x.split('"').next().unwrap().to_string()).collect::<Vec<_>>();

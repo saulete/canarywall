@@ -14,7 +14,7 @@ use axum::{
     response::Response,
 };
 use futures_util::future::join_all;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::{sync::Mutex, time::timeout};
 
 use crate::proxy::Proxy;
@@ -24,7 +24,7 @@ const VIGENCIA: Duration = Duration::from_secs(3600);
 const ENTRE_SONDEOS: Duration = Duration::from_secs(60);
 const MAX_BYTES: usize = 512 * 1024;
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Serialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Apagado: la lista delata que hay un muro.
