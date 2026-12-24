@@ -1,4 +1,4 @@
-// Todo lo que viene del muro entra con textContent: puede traer lo que haya escrito un bot.
+// Everything coming from the wall goes in via textContent: it may carry whatever a bot wrote.
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
@@ -89,7 +89,7 @@
   const quieto = matchMedia('(prefers-reduced-motion: reduce)');
   const num = (n) => n.toLocaleString(T.lang, { useGrouping: 'always' });
 
-  // --- Tamaño del text: se recuerda en este browser.
+  // --- Text size: remembered in this browser.
   function talla(grande) {
     document.body.classList.toggle('lg', grande);
     $('sz-a').setAttribute('aria-pressed', !grande);
@@ -174,7 +174,7 @@
     lista(d.latest, d.hits);
   }
 
-  // --- Últimos hits: páginas por número de línea, para que no se muevan si entran más.
+  // --- Latest hits: paged by line number, so they do not shift if more come in.
   function lista(primera, enTotal) {
     const mas = $('mas');
     let siguiente = null, vistos = 0;
@@ -184,7 +184,7 @@
       $('latest').append(...p.rows.map(fila));
       const total = siguiente === null ? vistos : Math.max(vistos, primera.total);
       $('cuantos').textContent = T.mostrando(num(vistos), num(total)) + (enTotal > primera.total ? T.hay(num(enTotal)) : '');
-      // No se desactiva de verdad: quien va con teclado perdería el sitio.
+      // Not truly disabled: a keyboard user would lose their place.
       mas.setAttribute('aria-disabled', siguiente === null);
       mas.textContent = siguiente === null ? T.noHayMas : T.mas;
     };
@@ -212,14 +212,14 @@
     fin.append(crea('span', claseEstado(u.status), u.status || T.sinEstado), ' ', crea('span', 'go', T.ver));
     const piezas = [crea('span', 'time', time(u.time, true)), crea('span', 'ip', u.ip || T.sinIp), con,
       crea('span', 'method', u.method), path, crea('span', 'ua', u.browser), fin];
-    // Con espacios entre medias, para que un lector de pantalla no lo lea todo pegado.
+    // With spaces in between, so a screen reader does not read it all run together.
     for (const p of piezas) b.append(p, ' ');
     const q = new URLSearchParams({ lang: T.lang, n: u.n, time: u.time });
     b.addEventListener('click', () => abre(`${u.method} ${u.path}`, `/panel/hit?${q}`, b, u));
     return b;
   }
 
-  // --- Prompts. Llegan todos de una vez; se enseñan de 50 en 50.
+  // --- Prompts. They all arrive at once; they are shown 50 at a time.
   function prompts(d) {
     const n = d.rows.length, mas = $('mas-prompts');
     $('capture').textContent = d.active ? T.capturando : T.capture(n, d.where);
@@ -292,7 +292,7 @@
       return e;
     };
     const dibuja = () => {
-      // En pantallas estrechas se dibuja a su ancho, para que los números se lean.
+      // On narrow screens it is drawn at its own width, so the numbers stay readable.
       const W = Math.max(200, Math.min(720, svg.parentNode.clientWidth - 32)), H = 190;
       const izq = 32, der = 8, alto = H - 36, base = H - 24;
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -309,7 +309,7 @@
         const x = izq + i * hueco, h = Math.max(1, (hits / max) * alto);
         const r = el('rect', { x: x + (hueco - ancho) / 2, y: base - h, width: ancho, height: h, rx: 3, class: 'bar' });
         r.style.opacity = hits ? '1' : '0.22';
-        // La zona sensible es toda la columna: una barra de 1 px no se puede señalar.
+        // The hit area is the whole column: a 1 px bar cannot be pointed at.
         const zona = el('rect', { x, y: 0, width: hueco, height: base, fill: 'transparent' });
         zona.addEventListener('mousemove', (ev) => {
           tip.textContent = `${dos(locales[i])}:00 · ${T.nToques(hits)}`;
@@ -368,7 +368,7 @@
     return p;
   }
 
-  // --- Configuración: el muro la manda ya redactada; aquí solo se coloca.
+  // --- Configuration: the wall sends it already written; here it is only placed.
   function ajuste(name, value, nota, where, claseNombre) {
     const f = crea('div'), v = crea('dd', 'value');
     v.append(value);
@@ -392,10 +392,10 @@
     }));
   }
 
-  // --- Pestañas. La de la dirección (#decoys) se conserva al recargar y al cambiar de idioma.
+  // --- Tabs. The address one (#decoys) is kept across reloads and language changes.
   const pestanas = [...document.querySelectorAll('[role="tab"]')];
   const name = (t) => t.id.slice(2);
-  // Lo que no es Vigilancia se pide la primera vez que se abre.
+  // Anything other than Surveillance is fetched the first time it is opened.
   const pendiente = { prompts: ['/panel/prompts', prompts, 'capture'], decoys: ['/panel/decoys', decoys, 'activos'], config: ['/panel/config', config, 'started'] };
   async function elige(t, enfoca) {
     const n = name(t), idioma = $('idioma');
@@ -408,7 +408,7 @@
     if (enfoca) t.focus();
     history.replaceState(null, '', '#' + n);
     idioma.href = idioma.pathname + '#' + n;
-    // El gráfico se dibuja al ancho que tenga: escondido no tiene ninguno.
+    // The chart is drawn at whatever width it has: hidden, it has none.
     if (n === 'vigilancia') dispatchEvent(new Event('resize'));
     if (!pendiente[n]) return;
     const [url, pon, status] = pendiente[n];
@@ -432,7 +432,7 @@
   });
   addEventListener('hashchange', () => { const t = deLaDireccion(); if (t) elige(t); });
 
-  // --- La respuesta de un decoy
+  // --- A decoy's response
   const modal = $('modal'), body = $('m-body'), marco = $('m-frame');
   let turno = 0, reloj = null, origin = null;
   const para = () => { clearInterval(reloj); reloj = null; };
@@ -530,7 +530,7 @@
         body.textContent = '▋';
         reloj = setInterval(() => {
           const s = (performance.now() - t0) / 1000;
-          // Como el muro: un trozo por pausa y, agotado el tiempo, el resto de golpe.
+          // Like the wall: one chunk per pause and, once the time runs out, the rest all at once.
           const n = s >= max_seconds ? bytes.length : Math.min(bytes.length, Math.floor(s * 1000 / pause_ms) * chunk);
           const fin = n >= bytes.length;
           const visto = zip ? text.slice(0, Math.floor(text.length * n / bytes.length)) : new TextDecoder().decode(bytes.subarray(0, n));
