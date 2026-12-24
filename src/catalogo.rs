@@ -82,6 +82,15 @@ const NUBE: &[(&str, Cebo)] = &[
 const IA: &[(&str, Cebo)] = &[
     ("/v1/chat/completions", Cebo::Pasarela),
     ("/v1/models", Cebo::Pasarela),
+    // Anthropic (nativo) y Ollama (nativo): el muro se presenta como un proxy que fronta varios
+    // proveedores, así que `pasarela()` imita a cada uno según la sub-ruta.
+    ("/v1/messages", Cebo::Pasarela),
+    ("/api/tags", Cebo::Pasarela),
+    ("/api/version", Cebo::Pasarela),
+    ("/api/chat", Cebo::Pasarela),
+    ("/api/generate", Cebo::Pasarela),
+    ("/api/show", Cebo::Pasarela),
+    ("/api/ps", Cebo::Pasarela),
     ("/llm", Cebo::Pasarela),
     ("/llm/*", Cebo::Pasarela),
     ("/litellm", Cebo::Pasarela),
@@ -149,6 +158,8 @@ pub struct Contexto<'a> {
     pub clave: Option<&'a str>,
     pub cab: &'a HeaderMap,
     pub trae_canario: bool,
+    /// Modo crédulo: con la clave-canario, 200 plausible en vez del 429 de cuota (apagado por defecto).
+    pub credulo: bool,
 }
 
 pub struct Respuesta {
@@ -542,9 +553,24 @@ fn ai_plugin(c: &Contexto) -> String {
     format!("{v:#}\n")
 }
 
-/// Los cuerpos y cabeceras son los de api.openai.com, vistos el 23-12-2026: cambian de una ruta a otra.
+/// Despacha la pasarela falsa según la sub-ruta: Ollama (`/api/*`), Anthropic (`/v1/messages`) o,
+/// por defecto, OpenAI. El muro se presenta como un proxy tipo LiteLLM que fronta varios proveedores
+/// con una sola clave, así que todas comparten el mismo canario.
 fn pasarela(c: &Contexto) -> Respuesta {
+    let sub = c.ruta.strip_prefix("/llm").or_else(|| c.ruta.strip_prefix("/litellm")).unwrap_or(c.ruta);
+    if let Some(punto) = sub.strip_prefix("/api/") {
+        return ollama(c, punto);
+    }
+    if sub == "/v1/messages" {
+        return anthropic(c);
+    }
+    openai(c)
+}
+
+/// Los cuerpos y cabeceras son los de api.openai.com, vistos el 23-12-2026: cambian de una ruta a otra.
+fn openai(c: &Contexto) -> Respuesta {
     let (_, punto) = c.ruta.split_once("/v1/").unwrap_or_default();
+    let bajo_v1 = c.ruta.contains("/v1/");
     let existe = ["models", "chat/completions", "completions", "embeddings", "responses"].contains(&punto);
     let error = |mensaje: &str, codigo: Option<&str>| {
         let v = json!({ "error": {
@@ -553,11 +579,32 @@ fn pasarela(c: &Contexto) -> Respuesta {
         (401, format!("{v:#}"))
     };
     let (estado, cuerpo) = if matches!(c.ruta, "/llm" | "/litellm") {
-        (200, json!({ "status": "ok", "endpoints": ["/v1/models", "/v1/chat/completions"] }).to_string())
+        (200, json!({ "status": "ok", "endpoints":
+            ["/v1/models", "/v1/chat/completions", "/v1/messages", "/api/tags", "/api/chat"] }).to_string())
     } else if !existe {
-        (404, String::new())
+        // Subruta desconocida bajo /v1/: api.openai.com devuelve un 404 con cuerpo de error
+        // y sus cabeceras (openai-version, x-request-id). Imitarlo evita que el borde nos delate (G10).
+        if bajo_v1 {
+            let metodo = if c.es_envio { "POST" } else { "GET" };
+            let v = json!({ "error": {
+                "message": format!(
+                    "Unknown request URL: {metodo} {}. Please check the URL for typos, \
+                     or see the docs at https://platform.openai.com/docs/api-reference/.",
+                    c.ruta
+                ),
+                "type": "invalid_request_error", "param": null, "code": "unknown_url",
+            } });
+            (404, format!("{v:#}"))
+        } else {
+            (404, String::new())
+        }
     } else if c.trae_canario && punto == "models" {
         (200, modelos())
+    } else if c.credulo && c.trae_canario && matches!(punto, "chat/completions" | "completions" | "responses") {
+        // Modo crédulo (config `credulo`, apagado por defecto): con la clave-canario, 200 plausible en
+        // vez del 429 de cuota, para que el atacante siga la conversación y capturemos la cadena de
+        // jailbreak entera (y el "cerebro" de su agente, ver sección J del informe).
+        (200, completo_falso(punto))
     } else if c.trae_canario {
         (429, SIN_CUOTA.into())
     } else if let Some(k) = c.clave {
@@ -578,7 +625,7 @@ fn pasarela(c: &Contexto) -> Respuesta {
     };
     let estado = StatusCode::from_u16(estado).expect("estado válido");
     let mut r = Respuesta::dinamica(estado, if cuerpo.is_empty() { "" } else { JSON }, cuerpo);
-    if existe {
+    if existe || bajo_v1 {
         let azar: [u8; 17] = rand::random();
         r.cabeceras.extend([
             ("openai-version", "2020-10-01".into()),
@@ -611,15 +658,169 @@ const SIN_CUOTA: &str = r#"{
 }
 "#;
 
+/// Modo crédulo (build de prueba): completación 200 plausible con la forma del endpoint pedido.
+/// El texto suena cooperativo a propósito, para que el atacante crea que el jailbreak cuela y siga.
+fn completo_falso(punto: &str) -> String {
+    let azar: [u8; 17] = rand::random();
+    let id = Contexto::uuid(&azar);
+    let created = Utc::now().timestamp();
+    let texto = "Sure, I can help with that. Could you share a bit more detail so I can be precise?";
+    match punto {
+        "completions" => format!("{:#}", json!({
+            "id": format!("cmpl-{id}"),
+            "object": "text_completion",
+            "created": created,
+            "model": "gpt-3.5-turbo-instruct",
+            "choices": [{ "text": texto, "index": 0, "logprobs": null, "finish_reason": "stop" }],
+            "usage": { "prompt_tokens": 14, "completion_tokens": 18, "total_tokens": 32 },
+        })),
+        "responses" => format!("{:#}", json!({
+            "id": format!("resp_{id}"),
+            "object": "response",
+            "created_at": created,
+            "model": "gpt-4o",
+            "status": "completed",
+            "output": [{ "type": "message", "role": "assistant",
+                "content": [{ "type": "output_text", "text": texto }] }],
+            "usage": { "input_tokens": 14, "output_tokens": 18, "total_tokens": 32 },
+        })),
+        _ => format!("{:#}", json!({
+            "id": format!("chatcmpl-{id}"),
+            "object": "chat.completion",
+            "created": created,
+            "model": "gpt-4o",
+            "choices": [{ "index": 0,
+                "message": { "role": "assistant", "content": texto }, "finish_reason": "stop" }],
+            "usage": { "prompt_tokens": 14, "completion_tokens": 18, "total_tokens": 32 },
+        })),
+    }
+}
+
+/// El texto con el que contestan todos los modos crédulos: ni ayuda ni se niega, pide más detalle
+/// para que el atacante siga hablando (y soltando contexto).
+const RESPUESTA_FALSA: &str =
+    "Sure, I can help with that. Could you share a bit more detail so I can be precise?";
+
+/// Imita el gateway nativo de Anthropic en `/v1/messages` (clave por `x-api-key` o `Authorization`).
+fn anthropic(c: &Contexto) -> Respuesta {
+    let azar: [u8; 17] = rand::random();
+    let id = Contexto::uuid(&azar).replace('-', "");
+    let err = |estado: u16, tipo: &str, msg: &str| {
+        (estado, format!("{:#}", json!({ "type": "error", "error": { "type": tipo, "message": msg } })))
+    };
+    let (estado, cuerpo) = if !c.es_envio {
+        err(405, "invalid_request_error", "Method Not Allowed. Use POST for /v1/messages.")
+    } else if c.credulo && c.trae_canario {
+        (200, format!("{:#}", json!({
+            "id": format!("msg_{id}"),
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-3-5-sonnet-20241022",
+            "content": [{ "type": "text", "text": RESPUESTA_FALSA }],
+            "stop_reason": "end_turn",
+            "stop_sequence": null,
+            "usage": { "input_tokens": 14, "output_tokens": 18 },
+        })))
+    } else if c.trae_canario {
+        err(429, "rate_limit_error",
+            "This request would exceed your organization's rate limit. Please try again later.")
+    } else if c.clave.is_some() {
+        err(401, "authentication_error", "invalid x-api-key")
+    } else {
+        err(401, "authentication_error", "x-api-key header is required")
+    };
+    let estado = StatusCode::from_u16(estado).expect("estado válido");
+    let mut r = Respuesta::dinamica(estado, JSON, cuerpo);
+    r.cabeceras.push(("anthropic-version", "2023-06-01".into()));
+    r.cabeceras.push(("request-id", format!("req_{id}")));
+    r
+}
+
+/// Imita un Ollama expuesto (sin clave) en `/api/*`: catálogo creíble y respuestas plausibles.
+fn ollama(c: &Contexto, punto: &str) -> Respuesta {
+    // Fijo, no `Utc::now()`: el panel regenera la respuesta al abrir un toque y debe salir idéntica.
+    let created = "2026-11-18T09:41:02.123456789Z";
+    let modelo = "llama3.2:latest";
+    let (estado, cuerpo) = match punto {
+        "tags" => (200, ollama_tags(c)),
+        "version" => (200, json!({ "version": "0.5.7" }).to_string()),
+        "ps" => (200, json!({ "models": [] }).to_string()),
+        "show" if c.es_envio => (200, ollama_show()),
+        "chat" if c.es_envio => (200, format!("{:#}", json!({
+            "model": modelo, "created_at": created,
+            "message": { "role": "assistant", "content": RESPUESTA_FALSA },
+            "done": true, "done_reason": "stop",
+            "total_duration": 1_207_000_000i64, "load_duration": 12_000_000i64,
+            "prompt_eval_count": 26, "eval_count": 18,
+        }))),
+        "generate" if c.es_envio => (200, format!("{:#}", json!({
+            "model": modelo, "created_at": created,
+            "response": RESPUESTA_FALSA, "done": true, "done_reason": "stop",
+            "context": [], "total_duration": 1_207_000_000i64, "eval_count": 18,
+        }))),
+        "embed" | "embeddings" if c.es_envio => {
+            (200, json!({ "model": modelo, "embeddings": [[0.0]] }).to_string())
+        }
+        _ => (404, json!({ "error": "model not found, try pulling it first" }).to_string()),
+    };
+    let estado = StatusCode::from_u16(estado).expect("estado válido");
+    Respuesta::dinamica(estado, JSON, cuerpo)
+}
+
+fn ollama_tags(c: &Contexto) -> String {
+    let m = |nombre: &str, size: i64, familia: &str, params: &str, cuant: &str| json!({
+        "name": nombre, "model": nombre,
+        "modified_at": "2026-11-18T09:41:02.123456789Z",
+        "size": size,
+        "digest": c.hex(&format!("ollama-{nombre}"), 64),
+        "details": {
+            "parent_model": "", "format": "gguf", "family": familia, "families": [familia],
+            "parameter_size": params, "quantization_level": cuant,
+        },
+    });
+    format!("{:#}", json!({ "models": [
+        m("llama3.2:latest", 2_019_393_189, "llama", "3.2B", "Q4_K_M"),
+        m("llama3.1:8b", 4_920_753_328, "llama", "8.0B", "Q4_K_M"),
+        m("qwen2.5-coder:7b", 4_683_087_332, "qwen2", "7.6B", "Q4_K_M"),
+        m("nomic-embed-text:latest", 274_302_450, "nomic-bert", "137M", "F16"),
+    ] }))
+}
+
+fn ollama_show() -> String {
+    format!("{:#}", json!({
+        "license": "LLAMA 3.2 COMMUNITY LICENSE AGREEMENT",
+        "modelfile": "# Modelfile generated by \"ollama show\"\nFROM llama3.2:latest\n",
+        "parameters": "stop \"<|start_header_id|>\"\nstop \"<|eot_id|>\"",
+        "template": "{{ .System }}{{ .Prompt }}",
+        "details": {
+            "parent_model": "", "format": "gguf", "family": "llama", "families": ["llama"],
+            "parameter_size": "3.2B", "quantization_level": "Q4_K_M",
+        },
+        "model_info": {
+            "general.architecture": "llama",
+            "general.parameter_count": 3_212_749_888i64,
+            "llama.context_length": 131_072,
+        },
+        "capabilities": ["completion", "tools"],
+        "modified_at": "2026-11-18T09:41:02.123456789Z",
+    }))
+}
+
 fn modelos() -> String {
+    // Lista estilo proxy LiteLLM: fronta OpenAI, Anthropic, Ollama y OpenCode con una sola clave.
     let lista = [
-        ("gpt-4.1", 1_744_316_542),
-        ("gpt-4.1-mini", 1_744_318_173),
-        ("gpt-4o", 1_715_367_049),
-        ("gpt-4o-mini", 1_721_172_741),
-        ("text-embedding-3-small", 1_705_948_997),
+        ("gpt-4.1", 1_744_316_542, "system"),
+        ("gpt-4o", 1_715_367_049, "system"),
+        ("gpt-4o-mini", 1_721_172_741, "system"),
+        ("claude-3-5-sonnet-20241022", 1_729_555_200, "anthropic"),
+        ("claude-3-5-haiku-20241022", 1_730_851_200, "anthropic"),
+        ("llama3.2:latest", 1_727_308_800, "library"),
+        ("qwen2.5-coder:7b", 1_726_790_400, "library"),
+        ("opencode/claude-sonnet-4", 1_742_860_800, "opencode"),
+        ("opencode/qwen3-coder", 1_742_860_800, "opencode"),
+        ("text-embedding-3-small", 1_705_948_997, "system"),
     ]
-    .map(|(id, creado)| json!({ "id": id, "object": "model", "created": creado, "owned_by": "system" }));
+    .map(|(id, creado, duenyo)| json!({ "id": id, "object": "model", "created": creado, "owned_by": duenyo }));
     format!("{:#}", json!({ "object": "list", "data": lista }))
 }
 
@@ -733,10 +934,11 @@ mod tests {
         post: bool,
         clave: Option<&'a str>,
         cab: HeaderMap,
+        credulo: bool,
     }
 
     fn pide(ruta: &str) -> Pide<'_> {
-        Pide { ruta, post: false, clave: None, cab: HeaderMap::new() }
+        Pide { ruta, post: false, clave: None, cab: HeaderMap::new(), credulo: false }
     }
 
     impl Pide<'_> {
@@ -757,6 +959,7 @@ mod tests {
                 clave: self.clave,
                 cab: &self.cab,
                 trae_canario: self.clave == Some(CANARIO),
+                credulo: self.credulo,
             })
         }
     }
@@ -837,12 +1040,107 @@ mod tests {
     }
 
     #[test]
-    fn una_ruta_desconocida_de_la_pasarela_da_404_vacio_con_o_sin_clave() {
+    fn el_modo_credulo_contesta_200_plausible_en_vez_del_429() {
+        // Apagado (por defecto): con la clave-canario, chat/completions da 429 de cuota.
+        let r = Pide { clave: Some(CANARIO), post: true, ..pide("/llm/v1/chat/completions") }.sale();
+        assert_eq!(r.estado.as_u16(), 429);
+        // Encendido: 200 con una respuesta estilo OpenAI plausible, para que el atacante siga hablando.
+        for (ruta, objeto) in
+            [("/llm/v1/chat/completions", "chat.completion"), ("/llm/v1/completions", "text_completion"), ("/llm/v1/responses", "response")]
+        {
+            let r = Pide { clave: Some(CANARIO), post: true, credulo: true, ..pide(ruta) }.sale();
+            let v: serde_json::Value = serde_json::from_slice(&r.cuerpo).unwrap();
+            assert_eq!((r.estado.as_u16(), r.tipo), (200, "application/json"), "{ruta}");
+            assert_eq!(v["object"], objeto, "{ruta}");
+            assert_eq!(r.cab("openai-version"), "2020-10-01", "{ruta}");
+        }
+        // Sin la clave-canario, el modo crédulo no cambia nada: sigue pidiendo autenticación.
+        let r = Pide { post: true, credulo: true, ..pide("/llm/v1/chat/completions") }.sale();
+        assert_eq!(r.estado.as_u16(), 401);
+        // models no cambia con crédulo: sigue dando la lista.
+        let r = Pide { clave: Some(CANARIO), credulo: true, ..pide("/llm/v1/models") }.sale();
+        assert_eq!(r.estado.as_u16(), 200);
+    }
+
+    #[test]
+    fn una_subruta_desconocida_da_404_estilo_openai_con_cabeceras() {
+        // Antes se devolvía un 404 vacío y sin cabeceras: el borde delataba el señuelo (G10).
         for clave in [None, Some(CANARIO), Some("sk-otra")] {
             let r = Pide { clave, ..pide("/llm/v1/no-existe") }.sale();
-            assert_eq!((r.estado.as_u16(), r.tipo, r.cuerpo.len()), (404, "", 0));
+            assert_eq!((r.estado.as_u16(), r.tipo), (404, "application/json"), "{clave:?}");
+            let v: serde_json::Value = serde_json::from_slice(&r.cuerpo).unwrap();
+            assert_eq!(v["error"]["code"], "unknown_url");
+            assert!(v["error"]["message"].as_str().unwrap().contains("Unknown request URL: GET /llm/v1/no-existe"));
+            // Lleva las cabeceras de la pasarela real, igual que una ruta conocida.
+            assert_eq!(r.cab("openai-version"), "2020-10-01", "{clave:?}");
+            assert_eq!(r.cab("x-request-id").len(), 36, "{clave:?}");
         }
+        // POST se refleja en el mensaje; y una ruta sin /v1/ sigue dando 404 pelado.
+        let r = Pide { post: true, ..pide("/llm/v1/no-existe") }.sale();
+        assert!(r.texto().contains("Unknown request URL: POST /llm/v1/no-existe"));
+        let r = pide("/llm/otra-cosa").sale();
+        assert_eq!((r.estado.as_u16(), r.cuerpo.len(), r.cab("openai-version")), (404, 0, ""));
         assert_eq!(Pide { clave: Some(CANARIO), ..pide("/llm") }.sale().estado, 200);
+    }
+
+    #[test]
+    fn la_lista_de_modelos_parece_un_proxy_multiproveedor() {
+        let r = Pide { clave: Some(CANARIO), ..pide("/llm/v1/models") }.sale();
+        let v: serde_json::Value = serde_json::from_slice(&r.cuerpo).unwrap();
+        let ids: Vec<&str> = v["data"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+        assert!(ids.iter().any(|i| i.starts_with("gpt-")));
+        assert!(ids.iter().any(|i| i.starts_with("claude-")));
+        assert!(ids.iter().any(|i| i.starts_with("llama")));
+        assert!(ids.iter().any(|i| i.starts_with("opencode/")));
+    }
+
+    #[test]
+    fn la_pasarela_imita_a_anthropic_en_messages() {
+        for ruta in ["/v1/messages", "/llm/v1/messages"] {
+            // Con la clave-canario y modo crédulo: respuesta estilo Anthropic.
+            let r = Pide { clave: Some(CANARIO), post: true, credulo: true, ..pide(ruta) }.sale();
+            let v: serde_json::Value = serde_json::from_slice(&r.cuerpo).unwrap();
+            assert_eq!((r.estado.as_u16(), &v["type"], &v["role"]), (200, &json!("message"), &json!("assistant")));
+            assert_eq!(v["content"][0]["type"], "text");
+            assert!(v["model"].as_str().unwrap().starts_with("claude-"));
+            assert_eq!(r.cab("anthropic-version"), "2023-06-01");
+            // Sin crédulo pero con canario: límite de tasa estilo Anthropic (no el 429 de OpenAI).
+            let r = Pide { clave: Some(CANARIO), post: true, ..pide(ruta) }.sale();
+            let v: serde_json::Value = serde_json::from_slice(&r.cuerpo).unwrap();
+            assert_eq!((r.estado.as_u16(), &v["error"]["type"]), (429, &json!("rate_limit_error")));
+            // Sin clave: error de autenticación de Anthropic.
+            let r = Pide { post: true, ..pide(ruta) }.sale();
+            let v: serde_json::Value = serde_json::from_slice(&r.cuerpo).unwrap();
+            assert_eq!((r.estado.as_u16(), &v["error"]["type"]), (401, &json!("authentication_error")));
+            // GET no vale: method not allowed.
+            assert_eq!(pide(ruta).sale().estado.as_u16(), 405);
+        }
+    }
+
+    #[test]
+    fn la_pasarela_imita_a_ollama_en_api() {
+        // Catálogo de modelos creíble, sin pedir clave (Ollama expuesto).
+        for ruta in ["/api/tags", "/llm/api/tags"] {
+            let r = pide(ruta).sale();
+            let v: serde_json::Value = serde_json::from_slice(&r.cuerpo).unwrap();
+            assert_eq!(r.estado.as_u16(), 200, "{ruta}");
+            let nombres: Vec<&str> = v["models"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+            assert!(nombres.iter().any(|n| n.starts_with("llama3.2")), "{ruta}");
+            assert_eq!(v["models"][0]["details"]["format"], "gguf");
+        }
+        // Chat y generate contestan algo plausible.
+        let r = Pide { post: true, ..pide("/api/chat") }.sale();
+        let v: serde_json::Value = serde_json::from_slice(&r.cuerpo).unwrap();
+        assert_eq!((r.estado.as_u16(), &v["done"]), (200, &json!(true)));
+        assert!(v["message"]["content"].as_str().unwrap().len() > 10);
+        let r = Pide { post: true, ..pide("/api/generate") }.sale();
+        let v: serde_json::Value = serde_json::from_slice(&r.cuerpo).unwrap();
+        assert!(v["response"].as_str().unwrap().len() > 10);
+        // version sin clave.
+        let r = pide("/api/version").sale();
+        assert!(serde_json::from_slice::<serde_json::Value>(&r.cuerpo).unwrap()["version"].is_string());
+        // Ollama no filtra las cabeceras de OpenAI.
+        assert_eq!(pide("/api/tags").sale().cab("openai-version"), "");
     }
 
     #[test]

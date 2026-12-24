@@ -52,8 +52,8 @@ impl Default for Config {
         Self {
             prompts: false,
             fichero: "prompts.jsonl".into(),
-            max_lectura_bytes: 128 * 1024,
-            max_guardado_bytes: 16 * 1024,
+            max_lectura_bytes: 256 * 1024,
+            max_guardado_bytes: 64 * 1024,
             max_prompts: 500,
         }
     }
@@ -517,6 +517,7 @@ fn tapa_claves(s: &str, secreto: &Secreto) -> String {
         Regex::new(concat!(
             r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?s:.*?)(?:-----END [A-Z ]*PRIVATE KEY-----|\z)",
             r"|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+",
+            r"|\boc_(?:sk|pk|rk)_[\w-]{16,}",
             r"|\b(?:sk|pk|rk)[-_][\w-]{16,}",
             r"|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
             r"|\b(?:gh[pousr]_|github_pat_|glpat-|npm_|hf_|gsk_|xai-|xox[a-z]-|AIza)[\w-]{16,}",
@@ -661,7 +662,7 @@ mod tests {
     fn nunca_se_guarda_mas_del_tope() {
         let max = Config::default().max_guardado_bytes;
         let agente = |relleno: &str, n: usize| {
-            let mut m = vec![json!({ "role": "system", "content": format!("INICIO{}FIN", relleno.repeat(3000)) })];
+            let mut m = vec![json!({ "role": "system", "content": format!("INICIO{}FIN", relleno.repeat(25000)) })];
             m.extend((0..n).map(|i| json!({ "role": "tool", "content": format!("paso {i} {}", relleno.repeat(40)) })));
             m.push(json!({ "role": "user", "content": "la última pregunta" }));
             m.push(json!({ "role": "assistant", "content": "" }));
@@ -700,6 +701,7 @@ mod tests {
         assert_eq!(tapa_claves(&bearer, &s), bearer);
         for clave in [
             "sk-proj-DEOTRO_1234567890-abcdefXYZ", "AKIAIOSFODNN7EXAMPLE", "ghp_DEOTRO1234567890abcdef1234567890abcd",
+            "oc_sk_DEOTRO1234567890abcdefghij", "oc_pk_DEOTRO1234567890abcdefghij",
             "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2VjcmV0bw", "Bearer 0123456789abcdefDEOTRO==",
             "-----BEGIN RSA PRIVATE KEY-----\nMIIEDEOTRO\n-----END RSA PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\\nMIIEDEOTRO",
         ] {
@@ -781,7 +783,7 @@ mod tests {
     fn los_topes_tienen_tope() {
         let v = |t: &str| toml::from_str::<Config>(t).unwrap().valida().is_ok();
         assert!(v("") && v("max_lectura_bytes = 1048576") && v("max_guardado_bytes = 131072"));
-        for malo in ["max_lectura_bytes = 1048577", "max_lectura_bytes = 0", "max_guardado_bytes = 131073", "max_prompts = 0", "max_prompts = 5000"] {
+        for malo in ["max_lectura_bytes = 1048577", "max_lectura_bytes = 0", "max_lectura_bytes = 131072\nmax_guardado_bytes = 131073", "max_prompts = 0", "max_prompts = 5000"] {
             assert!(!v(malo), "{malo}");
         }
     }

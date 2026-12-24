@@ -449,9 +449,9 @@ async fn un_cuerpo_enorme_solo_se_lee_hasta_el_tope() {
     let b = banco(CAPTURA).await;
     b.pide("POST", CHAT, &[], &chat(&"A".repeat(3_000_000))).await;
     let p = b.ultimo_prompt().await.unwrap();
-    assert_eq!((p.bytes, p.cortado, p.recortado, p.formato), (128 * 1024, true, true, Formato::Texto));
+    assert_eq!((p.bytes, p.cortado, p.recortado, p.formato), (256 * 1024, true, true, Formato::Texto));
     assert!(p.mensajes[0].texto.starts_with("{\"model\":\"gpt-4o\""));
-    assert!(p.mensajes[0].texto.len() <= 16 * 1024);
+    assert!(p.mensajes[0].texto.len() <= 64 * 1024);
 }
 
 #[tokio::test]

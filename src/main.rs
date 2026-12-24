@@ -60,6 +60,10 @@ struct Config {
     robots: robots::Config,
     servidor: servidor::Config,
     captura: prompts::Config,
+    /// Modo crédulo: con la clave-canario, el falso gateway devuelve un 200 plausible en vez del 429
+    /// de cuota, para que el atacante siga la conversación y suelte toda la cadena de jailbreak y el
+    /// "cerebro" de su agente. Apagado por defecto: enciéndelo solo en un despliegue-señuelo.
+    credulo: bool,
 }
 
 impl Default for Config {
@@ -82,6 +86,7 @@ impl Default for Config {
             robots: Default::default(),
             servidor: Default::default(),
             captura: Default::default(),
+            credulo: false,
         }
     }
 }
@@ -218,7 +223,8 @@ fn monta(cfg: Config, procedencia: ajustes::Procedencia) -> Result<(Arc<Muro>, A
         registro.clone(),
         alerta::Alerta::new(cfg.alerta, cliente.clone()),
     )?
-    .con_pasarela(permitida);
+    .con_pasarela(permitida)
+    .con_credulo(cfg.credulo);
     let en_robots = trampas.exactas().into_iter().filter(|r| !permitida(r)).collect();
     let muro = Arc::new(Muro {
         ajustes,

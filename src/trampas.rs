@@ -138,6 +138,8 @@ pub struct Trampas {
     entregas: Entregas,
     /// Ruta de la pasarela falsa a la que apuntan los canarios.
     pasarela: Option<&'static str>,
+    /// Modo crédulo: con la clave-canario, 200 plausible en vez del 429 de cuota (apagado por defecto).
+    credulo: bool,
     registro: Arc<Registro>,
     alerta: Arc<Alerta>,
 }
@@ -174,9 +176,16 @@ impl Trampas {
             secreto,
             entregas: Entregas::default(),
             pasarela: None,
+            credulo: false,
             registro,
             alerta: Arc::new(alerta),
         })
+    }
+
+    /// Enciende el modo crédulo (ver `Contexto::credulo`).
+    pub fn con_credulo(mut self, credulo: bool) -> Self {
+        self.credulo = credulo;
+        self
     }
 
     /// Elige a dónde apuntan los canarios: una ruta que el muro atienda de verdad.
@@ -214,7 +223,7 @@ impl Trampas {
     }
 
     pub fn visita(&self, url: &reqwest::Url, req: &Request) -> Visita {
-        let clave = clave_presentada(req.headers());
+        let clave = clave_presentada(req.headers(), url.query());
         Visita {
             metodo: req.method().clone(),
             uri: req.uri().to_string(),
@@ -344,6 +353,7 @@ impl Trampas {
             clave: v.clave.as_deref(),
             cab: &v.cab,
             trae_canario: v.trae_canario,
+            credulo: self.credulo,
         })
     }
 
@@ -467,8 +477,9 @@ fn recorta(s: &str) -> String {
     s.chars().take(512).collect()
 }
 
-/// Las tres cabeceras habituales para mandar una clave de API.
-fn clave_presentada(cab: &HeaderMap) -> Option<String> {
+/// Las tres cabeceras habituales para mandar una clave de API, y, si no, la query
+/// (`?api_key=…` o `?key=…`): algunos clientes meten la clave en la URL (G12).
+fn clave_presentada(cab: &HeaderMap, query: Option<&str>) -> Option<String> {
     let valor = |n: &str| cab.get(n)?.to_str().ok().map(str::trim);
     let bearer = valor("authorization").and_then(|v| {
         let (tipo, clave) = v.split_once(' ')?;
@@ -479,6 +490,15 @@ fn clave_presentada(cab: &HeaderMap) -> Option<String> {
         .or_else(|| valor("api-key"))
         .filter(|c| !c.is_empty())
         .map(String::from)
+        .or_else(|| clave_en_query(query?))
+}
+
+/// Busca la clave en los parámetros `api_key` o `key` de la query.
+fn clave_en_query(query: &str) -> Option<String> {
+    query.split('&').find_map(|p| {
+        let (n, v) = p.split_once('=')?;
+        (matches!(n, "api_key" | "key") && !v.is_empty()).then(|| v.to_string())
+    })
 }
 
 /// Puede ser la clave real de un tercero: no se guarda entera.
@@ -489,4 +509,32 @@ pub fn enmascara(clave: &str) -> String {
     }
     let fin: String = clave.chars().skip(n - 4).collect();
     format!("{}…{fin}", clave.chars().take(3).collect::<String>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn la_clave_se_detecta_en_la_query() {
+        // Algunos clientes mandan la clave en la URL en vez de en una cabecera (G12).
+        assert_eq!(clave_en_query("api_key=sk-abc123").as_deref(), Some("sk-abc123"));
+        assert_eq!(clave_en_query("a=1&key=sk-xyz&b=2").as_deref(), Some("sk-xyz"));
+        // Nada que sacar: ni parámetro conocido, ni valor vacío.
+        assert_eq!(clave_en_query("foo=bar&baz"), None);
+        assert_eq!(clave_en_query("api_key="), None);
+    }
+
+    #[test]
+    fn clave_presentada_prefiere_la_cabecera_y_si_no_cae_a_la_query() {
+        let mut cab = HeaderMap::new();
+        cab.insert("authorization", "Bearer sk-de-cabecera".parse().unwrap());
+        // Con cabecera, se usa la cabecera aunque la query traiga otra.
+        assert_eq!(clave_presentada(&cab, Some("api_key=sk-de-query")).as_deref(), Some("sk-de-cabecera"));
+        // Sin cabecera, se usa la de la query.
+        assert_eq!(clave_presentada(&HeaderMap::new(), Some("api_key=sk-de-query")).as_deref(), Some("sk-de-query"));
+        // Sin ninguna de las dos, nada.
+        assert_eq!(clave_presentada(&HeaderMap::new(), None), None);
+        assert_eq!(clave_presentada(&HeaderMap::new(), Some("foo=bar")), None);
+    }
 }

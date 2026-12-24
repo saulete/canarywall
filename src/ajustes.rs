@@ -151,6 +151,7 @@ const AJUSTES: &[Ajuste] = &[
     a("captura.max_guardado_bytes", ["Se guarda de cada una, como mucho", "Stored from each one, at most"], BYTES, NADA),
     a("captura.max_prompts", ["Prompts que se conservan", "Prompts kept"], NADA, NADA),
     a("captura.fichero", ["Fichero de los prompts", "Prompts file"], NADA, NADA),
+    a("credulo", ["Modo crédulo: 200 falso en vez del 429 de cuota", "Credulous mode: fake 200 instead of the quota 429"], ["encendido", "on"], ["apagado", "off"]),
     a("=prompts_minuto", ["Prompts nuevos por minuto", "New prompts per minute"], NADA, NADA),
     a("=prompts_a_la_vez", ["Peticiones que se leen a la vez", "Requests read at once"], NADA, NADA),
     a("=prompts_espera", ["Espera a que llegue el texto", "Wait for the text to arrive"], SEGUNDOS, NADA),

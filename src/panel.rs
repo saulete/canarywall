@@ -160,6 +160,40 @@ const MUESTRAS: &[Muestra] = &[
     m(IA, "/litellm/v1/models", ["Modelos, con el nombre de LiteLLM", "Models, under the LiteLLM name"],
         ["Contesta igual que /v1/models.", "Answers just like /v1/models."],
         ["Sin clave da 401; con un canario, salta la alerta.", "With no key it gives 401; with a canary, the alert fires."]),
+    Muestra {
+        metodo: "POST",
+        con_canario: true,
+        ..m(IA, "/v1/messages", ["Anthropic · con un canario", "Anthropic · with a canary"],
+        ["La ruta nativa de Anthropic. Con una clave que parece buena, contesta con el formato de error de Anthropic (límite de tasa).", "Anthropic's native route. With a key that looks good, it answers with Anthropic's error shape (rate limit)."],
+        ["Mismo canario que el resto del gateway: usarlo aquí también dispara la alerta.", "Same canary as the rest of the gateway: using it here fires the alert too."])
+    },
+    m(IA, "/api/tags", ["Ollama · catálogo de modelos", "Ollama · model catalog"],
+        ["Lo primero que pide un escáner contra un Ollama expuesto: la lista de modelos instalados, creíble.", "The first thing a scanner asks of an exposed Ollama: a believable list of installed models."],
+        ["Ollama no pide clave, así que no lleva canario; la petición queda registrada.", "Ollama needs no key, so there is no canary; the request itself is logged."]),
+    Muestra {
+        metodo: "POST",
+        ..m(IA, "/api/chat", ["Ollama · conversación", "Ollama · chat"],
+        ["Respuesta con el formato nativo de Ollama (message.content, done).", "A response in Ollama's native shape (message.content, done)."],
+        ["Con la captura encendida, lo que escribe el bot se ve en la pestaña Prompts.", "With capture on, what the bot writes shows in the Prompts tab."])
+    },
+    Muestra {
+        metodo: "POST",
+        ..m(IA, "/api/generate", ["Ollama · generación", "Ollama · generate"],
+        ["La otra ruta de Ollama, con un solo prompt (response, done).", "Ollama's other route, with a single prompt (response, done)."],
+        ["El parser de captura entiende el campo prompt de Ollama.", "The capture parser understands Ollama's prompt field."])
+    },
+    Muestra {
+        metodo: "POST",
+        ..m(IA, "/api/show", ["Ollama · ficha de un modelo", "Ollama · model details"],
+        ["La ficha de un modelo (licencia, plantilla, parámetros), como la de un Ollama real.", "A model's details (license, template, parameters), like a real Ollama's."],
+        ["Sin canario: completa la ilusión de un Ollama expuesto.", "No canary: it completes the illusion of an exposed Ollama."])
+    },
+    m(IA, "/api/version", ["Ollama · versión", "Ollama · version"],
+        ["El número de versión que publica Ollama. Un escáner lo usa para huellar el servidor.", "The version number Ollama publishes. A scanner uses it to fingerprint the server."],
+        ["Sin canario.", "No canary."]),
+    m(IA, "/api/ps", ["Ollama · modelos en memoria", "Ollama · models in memory"],
+        ["Los modelos que Ollama tiene cargados ahora mismo.", "The models Ollama has loaded right now."],
+        ["Sin canario.", "No canary."]),
     m(IA, "/.well-known/ai-plugin.json", ["Ficha de plugin de IA", "AI plugin manifest"],
         ["La ficha con la que un asistente descubre una API. Apunta al falso gateway.", "The manifest an assistant uses to discover an API. It points to the fake gateway."],
         ["No lleva claves: solo dirige a los agentes hacia el gateway.", "No keys here: it just steers agents to the gateway."]),
@@ -788,7 +822,9 @@ mod tests {
         assert_eq!(pide(&t, "GET", "/.env", &[("if-none-match", "*")]).await.0, 304);
         let v = ver(&registro);
         assert_eq!((&v["sin_cuerpo"], &v["estado"], &v["cuerpo"]), (&json!("304"), &json!(304), &json!("")));
-        assert_eq!(pide(&t, "GET", "/llm/v1/otra", &[]).await.0, 404);
+        // Ruta de pasarela fuera de /v1/: 404 sin cuerpo (las subrutas /v1/ desconocidas ya llevan
+        // cuerpo estilo OpenAI, ver catalogo::una_subruta_desconocida_da_404_estilo_openai).
+        assert_eq!(pide(&t, "GET", "/llm/otra-cosa", &[]).await.0, 404);
         assert_eq!(ver(&registro)["sin_cuerpo"], "vacio");
     }
 
