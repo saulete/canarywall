@@ -1,4 +1,4 @@
-//! Ritmo por IP, generoso y orientativo. No es un WAF: ante la duda, deja pasar.
+//! Per-IP pacing, generous and advisory. Not a WAF: when in doubt, let it through.
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv6Addr},
@@ -12,15 +12,15 @@ use serde::{Deserialize, Serialize};
 use crate::{lock::Take, origin::Origin};
 
 const MAX_IPS: usize = 50_000;
-/// Si en este tiempo ha llegado algo verificado, el proxy de delante funciona.
+/// If something verified has arrived within this time, the proxy in front is working.
 const PROXY_ALIVE: Duration = Duration::from_secs(600);
 
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Peticiones por minuto y por IP; también es la ráfaga máxima. 0: sin límite.
+    /// Requests per minute per IP; also the maximum burst. 0: no limit.
     per_minute: u32,
-    /// Cabecera que vale "true" en bots verificados. Vacía: nadie está exento.
+    /// Header that reads "true" for verified bots. Empty: no one is exempt.
     pub verified_bot_header: String,
 }
 
@@ -43,22 +43,22 @@ impl Limiter {
     }
 
     pub fn allow(&self, origin: &Origin, headers: &HeaderMap, now: Instant) -> bool {
-        // Solo cuenta la marca de quien viene por el proxy: las demás son inventadas.
+        // Only the mark of whoever comes via the proxy counts: the rest are forged.
         if self.cfg.per_minute == 0 || (origin.verified && self.is_verified_bot(headers)) {
             return true;
         }
         if origin.verified {
             *self.verified.take() = Some(now);
         }
-        // Una IP dudosa no se limita, para no castigar a todos los que comparten proxy. Pero si
-        // el proxy de delante se está identificando, lo que llega sin identificar se lo ha saltado.
+        // A dubious IP is not limited, so as not to punish everyone sharing a proxy. But if
+        // the proxy in front is identifying itself, whatever arrives unidentified has bypassed it.
         let proxy_alive = (*self.verified.take())
             .is_some_and(|t| now.saturating_duration_since(t) < PROXY_ALIVE);
         if origin.dubious && (origin.verified || !proxy_alive) {
             self.warned.call_once(|| {
                 eprintln!(
-                    "límite por IP: hay visitas cuya IP parece la de un proxy; no se les aplica. \
-                     Revisa [origin] en la config."
+                    "IP rate limit: some visits have an IP that looks like a proxy's; they are not limited. \
+                     Check [origin] in the config."
                 )
             });
             return true;
@@ -89,7 +89,7 @@ impl Limiter {
     }
 }
 
-/// En IPv6 un mismo visitante suele tener un /64 entero.
+/// In IPv6 a single visitor usually has a whole /64.
 fn network(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => Ipv6Addr::from_bits(v6.to_bits() & (!0u128 << 64)).into(),
@@ -116,11 +116,11 @@ mod tests {
     }
 
     #[test]
-    fn rafaga_y_recarga() {
+    fn burst_and_refill() {
         let (l, o, t) = (ratelimit(60), from_ip("203.0.113.7"), Instant::now());
         assert_eq!(pasan(&l, &o, 100, t), 60);
         assert_eq!(pasan(&l, &o, 100, t + Duration::from_secs(10)), 10);
-        // La recarga no pasa del tope por mucho que se espere.
+        // The refill never exceeds the cap no matter how long you wait.
         assert_eq!(pasan(&l, &o, 100, t + Duration::from_secs(3600)), 60);
     }
 
@@ -135,12 +135,12 @@ mod tests {
     }
 
     #[test]
-    fn cero_lo_apaga() {
+    fn zero_turns_it_off() {
         assert_eq!(pasan(&ratelimit(0), &from_ip("203.0.113.7"), 500, Instant::now()), 500);
     }
 
     #[test]
-    fn la_marca_de_bot_solo_vale_si_viene_por_el_proxy() {
+    fn the_bot_mark_only_counts_if_it_comes_via_the_proxy() {
         let (l, t) = (ratelimit(5), Instant::now());
         let mut headers = HeaderMap::new();
         headers.insert("cf-verified-bot", "true".parse().unwrap());
@@ -151,28 +151,28 @@ mod tests {
     }
 
     #[test]
-    fn la_ip_dudosa_solo_se_limita_si_el_proxy_se_identifica() {
+    fn a_dubious_ip_is_only_limited_if_the_proxy_identifies_itself() {
         let (l, t) = (ratelimit(5), Instant::now());
         let dubious = Origin { dubious: true, ..from_ip("100.64.0.9") };
         assert_eq!(pasan(&l, &dubious, 50, t), 50);
-        // Llega tráfico verificado: quien no se identifica se ha saltado el proxy.
+        // Verified traffic arrives: whoever does not identify itself has bypassed the proxy.
         assert!(l.allow(&Origin { verified: true, ..from_ip("203.0.113.7") }, &HeaderMap::new(), t));
         assert_eq!(pasan(&l, &dubious, 50, t), 5);
-        // Una verificada sin IP válida no paga por ellas.
+        // A verified one with no valid IP does not pay for them.
         let no_ip = Origin { verified: true, dubious: true, ..from_ip("100.64.0.9") };
         assert_eq!(pasan(&l, &no_ip, 50, t), 50);
-        // Si deja de llegar (la regla se ha borrado), vuelve a abrirse.
+        // If it stops arriving (the rule was removed), it opens up again.
         assert_eq!(pasan(&l, &dubious, 50, t + PROXY_ALIVE), 50);
     }
 
     #[test]
-    fn con_el_mapa_lleno_deja_pasar_a_los_nuevos() {
+    fn with_the_map_full_it_lets_new_ones_through() {
         let (l, t) = (ratelimit(5), Instant::now());
         for i in 0..MAX_IPS as u32 {
             l.allow(&from_ip(&std::net::Ipv4Addr::from(0x0B00_0000 + i).to_string()), &HeaderMap::new(), t);
         }
         assert_eq!(pasan(&l, &from_ip("203.0.113.7"), 50, t), 50);
-        // Al rato, las cuentas ya recargadas dejan sitio.
+        // After a while, the already-refilled counters make room.
         assert_eq!(pasan(&l, &from_ip("203.0.113.7"), 50, t + Duration::from_secs(60)), 5);
     }
 }

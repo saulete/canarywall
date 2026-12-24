@@ -1,6 +1,6 @@
-//! Panel de solo lectura: qué han tocado los bots y qué les ha contestado el muro.
+//! Read-only panel: what the bots have touched and what the wall answered them.
 //!
-//! Los datos salen en JSON y la página los pinta como texto: nada de lo que manda un bot llega a ser HTML.
+//! The data comes out as JSON and the page renders it as text: nothing a bot sends ever becomes HTML.
 use std::{collections::HashMap, sync::Arc};
 
 use axum::{
@@ -24,7 +24,7 @@ use crate::{
     Wall,
 };
 
-/// En español y en inglés.
+/// In Spanish and in English.
 pub type Bilingual = [&'static str; 2];
 pub const ES: usize = 0;
 pub const EN: usize = 1;
@@ -33,7 +33,7 @@ struct Sample {
     family: &'static str,
     method: &'static str,
     path: &'static str,
-    /// El visitante presenta una clave de las nuestras.
+    /// The visitor presents one of our keys.
     with_canary: bool,
     what: Bilingual,
     explains: Bilingual,
@@ -112,7 +112,7 @@ const SAMPLES: &[Sample] = &[
         ["Si el nombre no dice nada, pasa por copia de la base de datos.", "If the name says nothing, it passes for a database backup."],
         CANARY),
     m(CLOUD, "/.aws/credentials", ["Credenciales de AWS", "AWS credentials"],
-        ["El fichero de credenciales de la console de AWS.", "The credentials file of the AWS command line."],
+        ["El fichero de credenciales de la consola de AWS.", "The credentials file of the AWS command line."],
         DECOR),
     m(CLOUD, "/.ssh/id_rsa", ["Clave privada SSH", "SSH private key"],
         ["Una clave privada que ssh-keygen lee sin quejarse, pero que no abre nada.", "A private key that ssh-keygen reads without complaint, but opens nothing."],
@@ -208,7 +208,7 @@ const SAMPLES: &[Sample] = &[
         ["La misma página que /wp-login.php.", "The same page as /wp-login.php."],
         ["No se guarda lo que se envía.", "Nothing submitted is stored."]),
     m(LOGIN, "/admin", ["Consola interna falsa", "Fake internal console"],
-        ["Un formulario de acceso a una console que no existe.", "A login form for a console that doesn't exist."],
+        ["Un formulario de acceso a una consola que no existe.", "A login form for a console that doesn't exist."],
         ["No se guarda lo que se envía.", "Nothing submitted is stored."]),
     m(LOGIN, "/admin/login", ["Consola interna, dentro de /admin", "Internal console, inside /admin"],
         ["La misma página que /admin.", "The same page as /admin."],
@@ -241,7 +241,7 @@ fn lang_of(q: &HashMap<String, String>) -> usize {
     if q.get("lang").is_some_and(|l| l == "en") { EN } else { ES }
 }
 
-/// Lee el registro en otro hilo: con muchos toques tarda, y la web no tiene por qué esperar al panel.
+/// Reads the log on another thread: with many hits it is slow, and the site need not wait for the panel.
 async fn with_events(
     (wall, log): (Arc<Wall>, Arc<Log>),
     f: impl FnOnce(&Wall, &[Event]) -> Option<Value> + Send + 'static,
@@ -261,7 +261,7 @@ async fn view_decoys(State(s): Status, Query(q): Params) -> Response {
     with_events(s, move |m, ev| Some(decoys(ev, &m.traps, &|r| m.allowed(r), &m.settings, lang_of(&q)))).await
 }
 
-/// Es la configuración con la que ha arrancado: hasta el próximo despliegue no cambia.
+/// It is the configuration it started with: it does not change until the next deploy.
 async fn view_config(State((wall, _)): Status, Query(q): Params) -> Response {
     Json(wall.settings.view(&wall.allowed, lang_of(&q))).into_response()
 }
@@ -282,7 +282,7 @@ async fn with_prompts(wall: Arc<Wall>, f: impl FnOnce(&Wall, &[Prompt]) -> Optio
     }
 }
 
-/// Todos de una vez: son pocos y aquí solo va el principio de cada uno.
+/// All at once: there are few and only the start of each goes here.
 async fn view_prompts(State((wall, _)): Status) -> Response {
     with_prompts(wall, |m, p| {
         Some(json!({
@@ -306,7 +306,7 @@ async fn view_decoy(State(s): Status, Query(q): Params) -> Response {
     with_events(s, move |m, ev| decoy(q.get("id")?, ev, &m.traps, &|r| m.allowed(r), lang_of(&q))).await
 }
 
-/// Sin mirar el Host, una web cualquiera abierta en el navegador podría leer el panel (DNS rebinding).
+/// Without checking the Host, any site open in the browser could read the panel (DNS rebinding).
 async fn only_local(req: Request, next: Next) -> Response {
     let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or_default();
     let name = host.rsplit_once(':').map_or(host, |(n, _)| n);
@@ -315,7 +315,7 @@ async fn only_local(req: Request, next: Next) -> Response {
     }
     let mut r = next.run(req).await;
     for (n, v) in [
-        // Los estilos en línea son de las páginas falsas que se ven en el marco aislado.
+        // The inline styles belong to the fake pages shown in the isolated frame.
         (header::CONTENT_SECURITY_POLICY, "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
           connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
         (header::CACHE_CONTROL, "no-store"),
@@ -327,7 +327,7 @@ async fn only_local(req: Request, next: Next) -> Response {
     r
 }
 
-/// Lo que contesta el muro, hecho por el mismo código que atiende a los bots. No registra ni avisa.
+/// What the wall answers, built by the same code that serves the bots. It neither logs nor alerts.
 fn preview(m: &Sample, ev: &[Event], t: &Traps, allowed: &dyn Fn(&str) -> bool) -> Option<Baited> {
     let trap = t.find(m.path);
     let (r, drip) = t.preview(trap, m.method, m.path, host(ev), m.with_canary)?;
@@ -342,7 +342,7 @@ fn preview(m: &Sample, ev: &[Event], t: &Traps, allowed: &dyn Fn(&str) -> bool) 
 struct Baited {
     r: Reply,
     drip: Option<Value>,
-    /// Por qué no se sirve: su familia está apagada o la ruta está permitida.
+    /// Why it is not served: its family is off or the path is allowed.
     inactive: Option<&'static str>,
 }
 
@@ -361,7 +361,7 @@ fn decoy(id: &str, ev: &[Event], t: &Traps, allowed: &dyn Fn(&str) -> bool, l: u
     }))
 }
 
-/// Todo el catálogo por familias, con los que no se sirven: así se entiende por qué no salen en los toques.
+/// The whole catalog by family, including the ones not served: so it is clear why they do not show up in the hits.
 fn decoys(ev: &[Event], t: &Traps, allowed: &dyn Fn(&str) -> bool, a: &Settings, l: usize) -> Value {
     let mut active = 0;
     let groups: Vec<Value> = FAMILIES
@@ -426,8 +426,8 @@ fn row(e: &Event) -> Value {
 const PAGE: usize = 50;
 const BROWSABLE: usize = 10_000;
 
-/// Una página de toques, del más nuevo al más viejo. `antes`: el `siguiente` de la página anterior; como es
-/// un número de línea, los toques que van entrando no mueven las páginas.
+/// A page of hits, newest to oldest. `before`: the `next` of the previous page; since it is
+/// a line number, incoming hits do not move the pages.
 fn hits(ev: &[Event], antes: Option<u64>) -> Value {
     let ev = &ev[ev.len().saturating_sub(BROWSABLE)..];
     let end = antes.map_or(ev.len(), |n| ev.partition_point(|e| e.position < n));
@@ -439,8 +439,8 @@ fn hits(ev: &[Event], antes: Option<u64>) -> Value {
     })
 }
 
-/// Lo que recibió ese bot. La hora confirma que el número sigue siendo de ese toque: al reiniciar el muro
-/// se vuelve a contar.
+/// What that bot received. The time confirms the number still belongs to that hit: on restarting the wall
+/// it is counted again.
 fn hit(n: u64, time: &str, ev: &[Event], t: &Traps, l: usize) -> Option<Value> {
     let e = ev.iter().find(|e| e.position == n && e.time == time)?;
     let (r, drip) = t.replay(e)?;
@@ -460,7 +460,7 @@ fn hit(n: u64, time: &str, ev: &[Event], t: &Traps, l: usize) -> Option<Value> {
         ("body".into(), json!(BASE64_STANDARD.encode(body))),
         ("no_body".into(), json!(sin_cuerpo)),
         ("drip".into(), json!(drip.filter(|_| sin_cuerpo.is_none()))),
-        // Con el registro en un disco, un toque puede ser de una versión anterior del muro.
+        // With the log on disk, a hit may be from an earlier version of the wall.
         ("other_version".into(), json!(status != 304 && status != r.status.as_u16())),
         ("what".into(), json!(what[l])),
         ("explains".into(), json!(explains[l])),
@@ -469,7 +469,7 @@ fn hit(n: u64, time: &str, ev: &[Event], t: &Traps, l: usize) -> Option<Value> {
     Some(v)
 }
 
-/// La explicación del ejemplo que más se le parece.
+/// The explanation of the closest matching example.
 fn texts(e: &Event, t: &Traps) -> [Bilingual; 3] {
     const OTRA: Bilingual = ["Gateway · ruta que no existe", "Gateway · unknown route"];
     if e.presented_key.is_some() && !e.canary_used {
@@ -506,7 +506,7 @@ fn texts(e: &Event, t: &Traps) -> [Bilingual; 3] {
     m.map_or([[""; 2]; 3], |m| [m.what, m.explains, m.note])
 }
 
-/// La trampa que ha saltado o, si es un patrón, lo que se pidió.
+/// The trap that fired or, if it is a pattern, what was requested.
 fn path(e: &Event) -> &str {
     if e.trap.starts_with("re:") || e.trap.ends_with('*') {
         e.path.split('?').next().unwrap_or_default()
@@ -525,7 +525,7 @@ fn ranking<'a>(values: impl Iterator<Item = &'a str>) -> Vec<(&'a str, usize)> {
     order
 }
 
-/// El dominio que verían los bots. El Host lo escribe el visitante: mejor el de una visita que vino por el proxy.
+/// The domain the bots would see. The Host is written by the visitor: better the one from a visit that came via the proxy.
 fn host(ev: &[Event]) -> &str {
     let with_host = || ev.iter().rev().filter(|e| !e.host.is_empty());
     with_host().find(|e| e.ip_verified).or_else(|| with_host().next()).map_or("tu-web.example", |e| &e.host)
@@ -540,7 +540,7 @@ mod tests {
     fn traps(toml: &str) -> (Traps, Arc<Log>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("canarywall-panel-{}", uuid()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("eventos.jsonl");
+        let file = dir.join("events.jsonl");
         let cfg = toml::from_str(&format!("file = {:?}", file.to_str().unwrap())).unwrap();
         let log = Arc::new(Log::new(cfg));
         let families: Families = toml::from_str(toml).unwrap();
@@ -583,7 +583,7 @@ mod tests {
     const NOBODY: fn(&str) -> bool = |_| false;
 
     #[test]
-    fn hay_una_muestra_de_cada_cebo_del_catalogo() {
+    fn there_is_a_sample_of_every_catalog_decoy() {
         let (t, ..) = traps("login = true\nai_native = true");
         let seen_count: Vec<usize> = SAMPLES.iter().filter_map(|m| t.find(m.path)).collect();
         for (i, name) in t.names().enumerate() {
@@ -596,7 +596,7 @@ mod tests {
     }
 
     #[test]
-    fn salen_todos_y_cada_uno_dice_si_se_sirve() {
+    fn all_show_and_each_says_whether_it_is_served() {
         let (t, ..) = traps("cloud = false");
         let v = decoys(&[], &t, &|r| r == "/config.json", &settings(), ES);
         let groups = v["groups"].as_array().unwrap();
@@ -609,7 +609,7 @@ mod tests {
         assert_eq!(inactive("/config.json"), "allowed");
         assert_eq!(v["active"], all.iter().filter(|c| c["inactive"].is_null()).count());
         assert_eq!((&groups[5]["name"], &groups[5]["where"]), (&json!("Formularios de acceso"), &json!("muro.toml → [decoys] login")));
-        // El inactivo se puede mirar y es lo que daría encendido.
+        // The inactive one can be inspected and is what it would give when on.
         let aws = decoy("GET /.aws/credentials", &[], &t, &NOBODY, ES).unwrap();
         assert!(aws["inactive"] == "off" && body(&aws).contains("aws_access_key_id"));
         let console = decoy("GET /admin", &[], &t, &NOBODY, ES).unwrap();
@@ -617,7 +617,7 @@ mod tests {
     }
 
     #[test]
-    fn un_cebo_inactivo_no_tiene_trampa_que_pueda_dejar_un_toque() {
+    fn an_inactive_decoy_has_no_trap_that_can_leave_a_hit() {
         let (t, ..) = traps("");
         let v = decoys(&[], &t, &NOBODY, &settings(), ES);
         for c in v["groups"].as_array().unwrap().iter().flat_map(|g| g["decoys"].as_array().unwrap()) {
@@ -626,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn cada_muestra_esta_en_su_familia() {
+    fn each_sample_is_in_its_family() {
         for m in SAMPLES {
             let (list, _) = crate::catalog::family(m.family).unwrap();
             let matches = |p: &str| crate::patterns::Pattern::new(p).unwrap().matches(&m.path.to_lowercase());
@@ -635,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn enlaces_y_autor_en_las_dos_paginas() {
+    fn links_and_author_on_both_pages() {
         for h in [include_str!("panel.html"), include_str!("panel.en.html")] {
             assert!(h.contains(concat!("href=\"", env!("CARGO_PKG_REPOSITORY"), "\"")));
             assert!(h.contains(env!("CARGO_PKG_REPOSITORY")) && h.contains("README"));
@@ -645,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn la_respuesta_es_la_del_muro_con_su_estado_y_su_goteo() {
+    fn the_response_is_the_walls_with_its_status_and_drip() {
         let (t, ..) = traps("");
         let ev = [event(TimeDelta::zero(), "203.0.113.1", true, "/.env", "/.env")];
         let ver = |id: &str| decoy(id, &ev, &t, &NOBODY, ES).unwrap_or_else(|| panic!("{id}"));
@@ -669,7 +669,7 @@ mod tests {
     }
 
     #[test]
-    fn mirar_no_cuenta_como_toque() {
+    fn looking_does_not_count_as_a_hit() {
         let (t, log, file) = traps("login = true");
         for m in SAMPLES {
             assert!(decoy(&m.id(), &[], &t, &NOBODY, ES).is_some(), "{}", m.id());
@@ -680,7 +680,7 @@ mod tests {
     }
 
     #[test]
-    fn cuentas_del_panel() {
+    fn panel_counts() {
         let mut used = event(TimeDelta::minutes(1), "203.0.113.1", true, "/llm/*", "/llm/v1/x?a=1");
         used.canary_used = true;
         let mut delivered = event(TimeDelta::hours(30), "203.0.113.1", true, "/.env", "/.env");
@@ -693,11 +693,11 @@ mod tests {
             [4, 1, 1, 1, 2].map(|n| json!(n)).each_ref()
         );
         assert_eq!(v["traps"][0], json!(["/.env", 3]));
-        // De un patrón interesa la ruta que se pidió.
+        // For a pattern, what matters is the path that was requested.
         assert_eq!(v["traps"][1], json!(["/llm/v1/x", 1]));
         assert_eq!(v["ips"][0], json!({ "ip": "203.0.113.1", "hits": 2, "verified": true }));
         assert_eq!(v["ips"][1]["verified"], false);
-        // Lo más nuevo, primero.
+        // Newest first.
         assert_eq!(v["latest"]["rows"][0]["path"], "/llm/v1/x?a=1");
         assert_eq!(v["used"].as_array().unwrap().len(), 1);
         let horas = v["hours"].as_array().unwrap();
@@ -706,7 +706,7 @@ mod tests {
     }
 
     #[test]
-    fn la_base_sale_de_una_visita_verificada() {
+    fn the_base_comes_from_a_verified_visit() {
         let ev = |host: &str, verified| Event { host: host.into(), ip_verified: verified, ..Default::default() };
         assert_eq!(host(&[]), "tu-web.example");
         assert_eq!(host(&[ev("x.example", false)]), "x.example");
@@ -714,7 +714,7 @@ mod tests {
     }
 
     #[test]
-    fn todo_esta_en_los_dos_idiomas() {
+    fn everything_is_in_both_languages() {
         let (t, ..) = traps("login = true");
         for m in SAMPLES {
             for text in [m.what, m.explains, m.note] {
@@ -725,7 +725,7 @@ mod tests {
         assert_eq!(en["groups"][0]["decoys"][0]["what"], "Decoy with fake keys");
         assert_eq!(en["groups"][0]["name"], "Files with keys");
         assert_eq!(decoy("GET /.env", &[], &t, &NOBODY, EN).unwrap()["what"], "Decoy with fake keys");
-        // Las dos páginas tienen las mismas piezas: el código es uno.
+        // Both pages have the same pieces: the code is one.
         let ids = |h: &str| h.split("id=\"").skip(1).map(|x| x.split('"').next().unwrap().to_string()).collect::<Vec<_>>();
         assert_eq!(ids(include_str!("panel.html")), ids(include_str!("panel.en.html")));
     }
@@ -741,13 +741,13 @@ mod tests {
     }
 
     #[test]
-    fn las_paginas_no_se_mueven_aunque_entren_toques() {
+    fn the_pages_do_not_move_even_as_hits_come_in() {
         let ev = numbered(120);
         let una = hits(&ev, None);
         assert_eq!((paths_of(&una).len(), &una["total"]), (50, &json!(120)));
         assert_eq!(paths_of(&una)[0], "/219");
         assert_eq!(paths_of(&una)[49], "/170");
-        // Entran 30 más y la segunda página sigue donde acababa la primera.
+        // 30 more come in and the second page still picks up where the first ended.
         let dos = hits(&numbered(150), una["next"].as_u64());
         assert_eq!((paths_of(&dos)[0].as_str(), paths_of(&dos)[49].as_str()), ("/169", "/120"));
         let tres = hits(&ev, dos["next"].as_u64());
@@ -765,7 +765,7 @@ mod tests {
         assert_eq!(paths_of(&hits(&ev, Some(220))).len(), 0);
     }
 
-    /// Pide como un bot y devuelve lo que recibió.
+    /// Requests like a bot and returns what it received.
     async fn request(t: &Traps, method: &str, path: &str, headers: &[(&str, &str)]) -> (u16, String, Vec<u8>) {
         let mut req = Request::builder().method(method).uri(path).header("host", "saul.example");
         for (n, v) in [("x-forwarded-proto", "https")].iter().chain(headers) {
@@ -783,7 +783,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cada_toque_ensena_exactamente_lo_que_recibio_ese_bot() {
+    async fn each_hit_shows_exactly_what_that_bot_received() {
         let (t, log, _) = traps("login = true\nai_native = true");
         let key = Secret::test_key(KEY).new_canary();
         let bearer = format!("Bearer {key}");
@@ -810,7 +810,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lo_que_no_llevo_cuerpo_se_dice() {
+    async fn what_carried_no_body_is_noted() {
         let (t, log, _) = traps("");
         let ver = |log: &Log| {
             let ev = log.events();
@@ -823,14 +823,14 @@ mod tests {
         assert_eq!(request(&t, "GET", "/.env", &[("if-none-match", "*")]).await.0, 304);
         let v = ver(&log);
         assert_eq!((&v["no_body"], &v["status"], &v["body"]), (&json!("304"), &json!(304), &json!("")));
-        // Ruta de pasarela fuera de /v1/: 404 sin cuerpo (las subrutas /v1/ desconocidas ya llevan
-        // cuerpo estilo OpenAI, ver catalogo::una_subruta_desconocida_da_404_estilo_openai).
+        // Gateway path outside /v1/: 404 with no body (unknown /v1/ subpaths already carry
+        // an OpenAI-style body, see catalog::an_unknown_subpath_gives_a_404_openai_style_with_headers).
         assert_eq!(request(&t, "GET", "/llm/otra-cosa", &[]).await.0, 404);
         assert_eq!(ver(&log)["no_body"], "empty");
     }
 
     #[tokio::test]
-    async fn una_clave_ajena_no_se_inventa() {
+    async fn a_foreign_key_is_not_invented() {
         let (t, log, _) = traps("");
         request(&t, "GET", "/v1/models", &[("authorization", "Bearer sk-DEOTRO1234567890XYZ")]).await;
         let ev = log.events();
@@ -841,7 +841,7 @@ mod tests {
     }
 
     #[test]
-    fn un_numero_que_ya_es_de_otro_toque_no_abre_nada() {
+    fn a_number_that_already_belongs_to_another_hit_opens_nothing() {
         let (t, ..) = traps("");
         let ev = [Event { position: 7, trap: "/.env".into(), path: "/.env".into(), time: "ahora".into(), ..Default::default() }];
         assert!(hit(7, "ahora", &ev, &t, ES).is_some());

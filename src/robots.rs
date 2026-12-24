@@ -1,6 +1,6 @@
-//! robots.txt: el del upstream, más un Disallow por cada cebo que en esa web da 404.
+//! robots.txt: the upstream's, plus a Disallow for each decoy that returns 404 on that site.
 //!
-//! Un bot honesto evita así los cebos y quien los pide después se delata.
+//! An honest bot thus avoids the decoys, and whoever requests them afterwards gives itself away.
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -19,14 +19,14 @@ use tokio::{sync::Mutex, time::timeout};
 use crate::{origin::Origin, proxy::Proxy};
 
 const VALIDITY: Duration = Duration::from_secs(3600);
-/// Un Host inventado no debe multiplicar las peticiones al upstream.
+/// A made-up Host must not multiply the requests to the upstream.
 const BETWEEN_PROBES: Duration = Duration::from_secs(60);
 const MAX_BYTES: usize = 512 * 1024;
 
 #[derive(Deserialize, Serialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Apagado: la lista delata que hay un muro.
+    /// Off: the list reveals that there is a wall.
     list_decoys: bool,
 }
 
@@ -38,7 +38,7 @@ struct Status {
 
 pub struct Robots {
     cfg: Config,
-    /// Rutas exactas del catálogo. Un Disallow de carpeta podría tapar páginas reales.
+    /// Exact paths from the catalog. A folder Disallow could hide real pages.
     paths: Vec<String>,
     status: Mutex<Status>,
 }
@@ -111,10 +111,10 @@ impl Robots {
         Response::from_parts(parts, Body::from(text))
     }
 
-    /// Líneas Disallow de los cebos que ahora mismo dan 404 en el upstream.
+    /// Disallow lines for the decoys that right now return 404 on the upstream.
     async fn ausentes(&self, proxy: &Proxy, headers: &HeaderMap, reliable: bool) -> Vec<String> {
         let host = headers.get(header::HOST).map(|h| h.as_bytes().to_vec()).unwrap_or_default();
-        // Si ya hay un sondeo en marcha, este robots.txt sale tal cual.
+        // If a probe is already running, this robots.txt is served as-is.
         let Ok(mut status) = self.status.try_lock() else {
             return Vec::new();
         };
@@ -129,7 +129,7 @@ impl Robots {
         status.last = Some(Instant::now());
         let sondeos = self.paths.iter().map(|r| async move {
             let falta = timeout(Duration::from_secs(5), proxy.gives_404(r, headers, reliable)).await;
-            // El $ evita tapar rutas reales que solo empiecen igual (/llm y /llms.txt).
+            // The $ avoids hiding real paths that merely start the same (/llm and /llms.txt).
             (falta == Ok(true)).then(|| format!("Disallow: {r}$\n"))
         });
         let list: Vec<String> = join_all(sondeos).await.into_iter().flatten().collect();

@@ -1,4 +1,4 @@
-//! Camino legítimo: reenvío en streaming en los dos sentidos.
+//! Legitimate path: streaming forwarding in both directions.
 use std::{
     net::IpAddr,
     sync::{Arc, Mutex},
@@ -20,13 +20,13 @@ use crate::{
 };
 
 const CONNECT: Duration = Duration::from_secs(3);
-/// Node cierra a los 5 s las conexiones sin uso. Hay que soltarlas antes: reutilizar una justo
-/// cuando se cierra acaba en 502, y un POST no se puede repetir.
+/// Node closes idle connections after 5 s. They must be released before that: reusing one just
+/// as it closes ends in a 502, and a POST cannot be retried.
 const IDLE: Duration = Duration::from_secs(4);
-/// Silencio máximo a mitad de una respuesta.
+/// Maximum silence in the middle of a response.
 const SILENCE: Duration = Duration::from_secs(60);
 
-/// Lo que un cebo copia del upstream. Solo se copia lo que el upstream mande.
+/// What a decoy copies from the upstream. Only what the upstream sends is copied.
 const FINGERPRINT_HEADERS: [&str; 9] = [
     "server",
     "x-powered-by",
@@ -42,9 +42,9 @@ const FINGERPRINT_HEADERS: [&str; 9] = [
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// "original" (el que pidió el visitante), "upstream" o un valor fijo.
+    /// "original" (the one the visitor asked for), "upstream" or a fixed value.
     host: String,
-    /// Espera máxima sin cabeceras del upstream y sin que avance la subida.
+    /// Maximum wait with no headers from the upstream and no progress on the upload.
     timeout_seconds: u64,
 }
 
@@ -89,7 +89,7 @@ impl Proxy {
         reqwest::Url::parse(&format!("{}{pq}", self.upstream)).ok()
     }
 
-    /// Pide la portada hasta conocer la huella; después la refresca el tráfico normal.
+    /// Requests the front page until the fingerprint is known; afterwards normal traffic refreshes it.
     pub async fn probe_fingerprint(&self) {
         let mut pause = Duration::from_secs(1);
         while self.fingerprint.take().is_none() {
@@ -106,17 +106,17 @@ impl Proxy {
         let html = headers
             .get(header::CONTENT_TYPE)
             .is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
-        // Se prefiere una página; si la web no sirve HTML, vale lo primero que conteste.
+        // A page is preferred; if the site serves no HTML, the first thing that answers will do.
         if status.is_server_error() || (!html && self.fingerprint.take().is_some()) {
             return;
         }
-        let mut nueva = HeaderMap::new();
+        let mut fresh = HeaderMap::new();
         for n in FINGERPRINT_HEADERS {
             for v in headers.get_all(n) {
-                nueva.append(HeaderName::from_static(n), v.clone());
+                fresh.append(HeaderName::from_static(n), v.clone());
             }
         }
-        *self.fingerprint.take() = Some(nueva);
+        *self.fingerprint.take() = Some(fresh);
     }
 
     pub fn set_fingerprint(&self, headers: &mut HeaderMap) {
@@ -127,7 +127,7 @@ impl Proxy {
         }
     }
 
-    /// ¿No hay nada en esta ruta? Se pregunta con el Host del visitante y sin sus credenciales.
+    /// Nothing on this path? It is asked with the visitor's Host and without their credentials.
     pub async fn gives_404(&self, path: &str, visitor: &HeaderMap, reliable: bool) -> bool {
         let Some(url) = self.url(path) else {
             return false;
@@ -143,7 +143,7 @@ impl Proxy {
         r.is_ok_and(|r| matches!(r.status(), StatusCode::NOT_FOUND | StatusCode::GONE))
     }
 
-    /// Genérico a propósito: el detalle solo va a stderr.
+    /// Generic on purpose: the detail only goes to stderr.
     pub fn error_502(&self, reason: &str) -> Response {
         eprintln!("upstream: {reason}");
         let html = "<html><head><title>502 Bad Gateway</title></head>\
@@ -153,13 +153,13 @@ impl Proxy {
         r
     }
 
-    /// Host y X-Forwarded-* tal como los necesita la web de detrás.
+    /// Host and X-Forwarded-* just as the site behind needs them.
     fn forward_headers(&self, headers: &mut HeaderMap, connection: IpAddr, reliable: bool) {
         strip_newline(headers);
         if !reliable {
             headers.remove("x-forwarded-host");
-            // El esquema sí lo pone la plataforma en toda petición, y quitarlo podría meter en un bucle a
-            // una web que redirige a https. Solo se descarta lo que no es un esquema.
+            // The scheme is set by the platform on every request, and removing it could loop
+            // a site that redirects to https. Only what is not a scheme is dropped.
             let vale = |v: &HeaderValue| [&b"http"[..], b"https"].contains(&v.as_bytes());
             if !headers.get_all("x-forwarded-proto").iter().all(vale) {
                 headers.remove("x-forwarded-proto");
@@ -169,7 +169,7 @@ impl Proxy {
         match self.cfg.host.as_str() {
             "original" => {}
             "upstream" => {
-                headers.remove(header::HOST); // lo pone el cliente HTTP a partir de la URL
+                headers.remove(header::HOST); // set by the HTTP client from the URL
             }
             fijo => {
                 if let Ok(v) = HeaderValue::from_str(fijo) {
@@ -177,7 +177,7 @@ impl Proxy {
                 }
             }
         }
-        // Si el edge ya las puso, se respetan.
+        // If the edge already set them, they are kept.
         if let Some(h) = original {
             headers.entry("x-forwarded-host").or_insert(h);
         }
@@ -216,12 +216,12 @@ impl Proxy {
             tokio::select! {
                 r = &mut sending => match r {
                     Ok(r) => break r,
-                    // Sin URL: la query puede llevar datos del visitante.
+                    // No URL: the query may carry the visitor's data.
                     Err(e) => return self.error_502(&format!("{:?}", e.without_url())),
                 },
                 _ = tokio::time::sleep_until(ratelimit.into()) => {
                     if *activity.take() + wait <= Instant::now() {
-                        return self.error_502("no responde a tiempo");
+                        return self.error_502("no timely response");
                     }
                 }
             }
@@ -250,7 +250,7 @@ fn stream_back(resp: reqwest::Response) -> Response {
     out
 }
 
-/// Cabeceras que solo valen para un salto y no se reenvían.
+/// Headers that are valid for a single hop only and are not forwarded.
 fn strip_newline(headers: &mut HeaderMap) {
     let named: Vec<HeaderName> = headers
         .get_all(header::CONNECTION)

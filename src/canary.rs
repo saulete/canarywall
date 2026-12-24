@@ -1,7 +1,7 @@
-//! Canarios firmados con un secreto propio de cada despliegue.
+//! Canaries signed with a secret unique to each deployment.
 //!
-//! Cada toque recibe una clave distinta y el muro reconoce las suyas sin guardarlas.
-//! El secreto nunca va en el repo: con él, cualquiera distinguiría un canario de una clave real.
+//! Each hit gets a different key, and the wall recognizes its own without storing them.
+//! The secret never goes in the repo: with it, anyone could tell a canary from a real key.
 use std::{
     collections::HashMap,
     fs::OpenOptions,
@@ -27,7 +27,7 @@ const MAX_ISSUED: usize = 10_000;
 pub struct Secret(Vec<u8>);
 
 impl Secret {
-    /// CANARYWALL_SECRET si está; si no, el del fichero, que se crea en el primer arranque.
+    /// CANARYWALL_SECRET if set; otherwise the one from the file, created on first start.
     pub fn load(file: &str) -> Result<Self, String> {
         if let Ok(s) = std::env::var("CANARYWALL_SECRET") {
             return Self::validate(&s, "CANARYWALL_SECRET");
@@ -76,8 +76,8 @@ impl Secret {
             )
     }
 
-    /// Texto estable para este despliegue: las demás claves falsas de los cebos salen de aquí,
-    /// así que dos muros distintos no comparten ningún valor reconocible.
+    /// Stable text for this deployment: the other fake keys in the decoys come from here,
+    /// so two different walls share no recognizable value.
     pub fn derive(&self, label: &str, length: usize, alphabet: &[u8]) -> String {
         self.bytes(label, length).iter().map(|b| alphabet[*b as usize % alphabet.len()] as char).collect()
     }
@@ -95,13 +95,13 @@ impl Secret {
     }
 }
 
-/// Qué canario se ha llevado cada IP. Solo en memoria.
+/// Which canary each IP took. In memory only.
 #[derive(Default)]
 pub struct Issued(Mutex<HashMap<IpAddr, (Instant, String)>>);
 
 impl Issued {
-    /// Quien vuelve a pedir un cebo, u otro distinto, encuentra la misma clave, como en una web de
-    /// verdad. Sin una IP de fiar cada toque lleva la suya: puede ser cualquiera de los que comparten proxy.
+    /// Whoever requests a decoy again, or a different one, finds the same key, as on a real
+    /// site. Without a trustworthy IP, each hit carries its own: it could be any of those sharing a proxy.
     pub fn for_ip(&self, secret: &Secret, ip: Option<IpAddr>, now: Instant) -> String {
         let fresh = secret.new_canary();
         let Some(ip) = ip else { return fresh };
@@ -120,7 +120,7 @@ impl Issued {
     }
 }
 
-/// Compara sin que el tiempo delate cuántos bytes coinciden. El length sí se nota.
+/// Compares without the timing revealing how many bytes match. The length does show.
 pub fn const_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && std::hint::black_box(a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y))) == 0
 }
@@ -146,23 +146,23 @@ mod tests {
     }
 
     #[test]
-    fn reconoce_los_suyos_y_son_distintos() {
+    fn recognizes_its_own_and_they_are_distinct() {
         let s = secret('a');
         let (uno, other) = (s.new_canary(), s.new_canary());
         assert_ne!(uno, other);
         assert_eq!(uno.len(), 3 + ID + SIGNATURE);
         assert!(s.is_canary(&uno) && s.is_canary(&other));
-        // El mismo secreto en otro arranque también los reconoce.
+        // The same secret on another start recognizes them too.
         assert!(secret('a').is_canary(&uno));
     }
 
     #[test]
-    fn otro_despliegue_no_los_reconoce() {
+    fn another_deployment_does_not_recognize_them() {
         assert!(!secret('b').is_canary(&secret('a').new_canary()));
     }
 
     #[test]
-    fn cambiar_un_solo_caracter_lo_invalida() {
+    fn changing_a_single_character_invalidates_it() {
         let s = secret('a');
         let good = s.new_canary();
         for i in 0..good.len() {
@@ -173,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn la_basura_no_vale_ni_rompe() {
+    fn garbage_neither_counts_nor_breaks() {
         let s = secret('a');
         let good = s.new_canary();
         let with_enye = format!("sk-{}ñ", "a".repeat(ID + SIGNATURE - 2));
@@ -183,49 +183,49 @@ mod tests {
     }
 
     #[test]
-    fn deriva_es_estable_y_separa_etiquetas() {
+    fn derive_is_stable_and_separates_labels() {
         let s = secret('a');
         assert_eq!(s.derive("db", 100, BASE62), s.derive("db", 100, BASE62));
         assert_ne!(s.derive("db", 40, BASE62), s.derive("smtp", 40, BASE62));
     }
 
     #[test]
-    fn un_secreto_corto_no_se_acepta() {
+    fn a_short_secret_is_not_accepted() {
         assert!(Secret::validate("corto", "prueba").is_err());
     }
 
     #[test]
-    fn iguales_compara_todo() {
+    fn const_eq_compares_everything() {
         assert!(const_eq(b"abc", b"abc") && const_eq(b"", b""));
         assert!(!const_eq(b"abc", b"abd") && !const_eq(b"xbc", b"abc") && !const_eq(b"ab", b"abc"));
     }
 
     #[test]
-    fn un_visitante_ve_siempre_la_misma_clave_y_otro_ve_otra() {
+    fn one_visitor_always_sees_the_same_key_and_another_sees_a_different_one() {
         let (e, s, t) = (Issued::default(), secret('a'), Instant::now());
         let ip = |n: u8| Some(IpAddr::from([203, 0, 113, n]));
         let theirs = e.for_ip(&s, ip(1), t);
         assert!(s.is_canary(&theirs));
         assert_eq!(e.for_ip(&s, ip(1), t + Duration::from_secs(3600)), theirs);
         assert_ne!(e.for_ip(&s, ip(2), t), theirs);
-        // Un fichero real también cambia alguna vez de clave.
+        // A real file also changes its key once in a while.
         assert_ne!(e.for_ip(&s, ip(1), t + VALIDITY), theirs);
     }
 
     #[test]
-    fn sin_ip_fiable_cada_toque_lleva_la_suya() {
+    fn without_a_trustworthy_ip_each_hit_carries_its_own() {
         let (e, s, t) = (Issued::default(), secret('a'), Instant::now());
         assert_ne!(e.for_ip(&s, None, t), e.for_ip(&s, None, t));
     }
 
     #[test]
-    fn con_el_mapa_lleno_sigue_dando_canarios() {
+    fn with_the_map_full_it_keeps_issuing_canaries() {
         let (e, s, t) = (Issued::default(), secret('a'), Instant::now());
         for i in 0..MAX_ISSUED as u32 + 5 {
             e.for_ip(&s, Some(std::net::Ipv4Addr::from(0x0B00_0000 + i).into()), t);
         }
         assert!(e.0.lock().unwrap().len() <= MAX_ISSUED);
-        // Caducadas, dejan sitio.
+        // Expired, they make room.
         let (ip, t) = (Some(IpAddr::from([203, 0, 113, 1])), t + VALIDITY);
         assert_eq!(e.for_ip(&s, ip, t), e.for_ip(&s, ip, t));
     }

@@ -34,10 +34,10 @@ trap 'kill $UP $MU $RW $LI 2>/dev/null' EXIT
 espera $W/
 
 sed -e "s/:9000/:$UPP/" -e "s/:8080/:$MP/" -e "s/:8081/:$PP/" \
-    -e "s#\"canarywall.secret\"#\"$T/canarywall.secret\"#" -e "s#\"eventos.jsonl\"#\"$T/eventos.jsonl\"#" \
+    -e "s#\"canarywall.secret\"#\"$T/canarywall.secret\"#" -e "s#\"events.jsonl\"#\"$T/events.jsonl\"#" \
     -e 's#^paths = \[\]#paths = ["/publico.bak", "/assets/*", "re:/v[0-9]+/descargas/.*\\\\.bak"]#' \
     canarywall.example.toml >"$T/canarywall.toml"
-E1=$T/eventos.jsonl
+E1=$T/events.jsonl
 principal() { CANARYWALL_CONFIG="$T/canarywall.toml" $BIN >>"$T/stdout.log" 2>>"$T/stderr.log" & MU=$!; espera http://127.0.0.1:$PP/panel; }
 principal
 

@@ -1,7 +1,7 @@
-//! Muro: proxy inverso que sirve cebos en las rutas donde la web no tiene nada.
+//! Wall: reverse proxy that serves decoys on the paths where the site has nothing.
 //!
-//! Por cada petición: (1) ruta permitida, pasa; (2) ruta de cebo, se pregunta al upstream y
-//! solo si da 404 o 410 sale el cebo; (3) lo demás, proxy normal.
+//! For each request: (1) allowed path, passes; (2) decoy path, the upstream is asked and
+//! only if it returns 404 or 410 is the decoy served; (3) everything else, normal proxy.
 mod settings;
 mod alert;
 mod canary;
@@ -60,9 +60,9 @@ struct Config {
     robots: robots::Config,
     server: server::Config,
     capture: prompts::Config,
-    /// Modo crédulo: con la clave-canario, el falso gateway devuelve un 200 plausible en vez del 429
-    /// de cuota, para que el atacante siga la conversación y suelte toda la cadena de jailbreak y el
-    /// "cerebro" de su agente. Apagado por defecto: enciéndelo solo en un despliegue-señuelo.
+    /// Credulous mode: with the canary key, the fake gateway returns a plausible 200 instead of the 429
+    /// quota error, so the attacker keeps the conversation going and lets out the whole jailbreak chain and the
+    /// "brain" of its agent. Off by default: turn it on only in a decoy deployment.
     credulous: bool,
 }
 
@@ -94,7 +94,7 @@ impl Default for Config {
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Allowed {
-    /// Añade también las de `PERMITIDAS`.
+    /// Also adds those in `ALLOWED`.
     defaults: bool,
     paths: Vec<String>,
 }
@@ -142,13 +142,13 @@ async fn main() {
     }
 }
 
-/// `var`: las variables de entorno.
+/// `var`: the environment variables.
 fn config(var: impl Fn(&str) -> Option<String>) -> Result<(Config, settings::Provenance), Error> {
     let chosen = var("CANARYWALL_CONFIG");
     let file = chosen.as_deref().unwrap_or("canarywall.toml");
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
-        // Sin fichero valen los valores por defecto, salvo que se pidiera uno concreto.
+        // With no file the defaults apply, unless a specific one was requested.
         Err(e) if chosen.is_none() && e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{file}: {e}").into()),
     };
@@ -172,7 +172,7 @@ fn config(var: impl Fn(&str) -> Option<String>) -> Result<(Config, settings::Pro
         cfg.capture.prompts = c.trim().parse().map_err(|_| "CANARYWALL_CAPTURE_PROMPTS: true or false")?;
     }
     cfg.capture.validate()?;
-    // Muchas plataformas dicen en PORT dónde escuchar; la IP sigue siendo la de la config.
+    // Many platforms say in PORT where to listen; the IP is still the one from the config.
     if let Some(p) = var("PORT") {
         prov.variable("listen", "PORT");
         cfg.listen.set_port(p.parse().map_err(|e| format!("PORT: {e}"))?);
@@ -183,7 +183,7 @@ fn config(var: impl Fn(&str) -> Option<String>) -> Result<(Config, settings::Pro
     if !cfg.panel.ip().is_loopback() {
         return Err("`panel` must listen on loopback".into());
     }
-    // Este lo lee `canario::Secreto::carga`.
+    // This one is read by `canary::Secret::load`.
     if var("CANARYWALL_SECRET").is_some() {
         prov.variable("secret", "CANARYWALL_SECRET");
     }
@@ -203,7 +203,7 @@ fn allowed(p: &Allowed) -> Result<Vec<Pattern>, String> {
     p.paths.iter().map(String::as_str).chain(builtin).map(Pattern::new).collect()
 }
 
-/// El muro entero, sin escuchar todavía.
+/// The whole wall, not listening yet.
 fn build(cfg: Config, provenance: settings::Provenance) -> Result<(Arc<Wall>, Arc<log::Log>), Error> {
     let settings = settings::Settings::new(&cfg, provenance);
     let allowed = allowed(&cfg.allowed)?;
@@ -265,7 +265,7 @@ fn public_router(wall: Arc<Wall>) -> Router {
     Router::new().fallback(handle).with_state(wall)
 }
 
-/// Ctrl-C o el SIGTERM que manda la plataforma en cada despliegue.
+/// Ctrl-C or the SIGTERM the platform sends on each deploy.
 async fn shutdown() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -288,10 +288,10 @@ async fn handle(
 ) -> Response {
     let connection = connection.ip().to_canonical();
     let origin = wall.origin.resolve(req.headers(), connection);
-    // Ni la web ni el log tienen por qué ver el secreto del proxy.
+    // Neither the site nor the log have any reason to see the proxy secret.
     req.headers_mut().remove(&wall.origin.secret_header);
     let pq = req.uri().path_and_query().map_or("/", |p| p.as_str());
-    // La URL ya normalizada (sin ../) decide qué hacer y es la misma que ve el upstream.
+    // The already-normalized URL (no ../) decides what to do and is the same the upstream sees.
     let url = match wall.proxy.url(pq) {
         Some(u) if req.method() != Method::CONNECT => u,
         _ => return StatusCode::BAD_REQUEST.into_response(),
@@ -321,14 +321,14 @@ async fn handle(
         return wall.proxy.forward(url, &origin, req).await;
     };
     let visit = wall.traps.visit(&url, &req);
-    // Antes de reenviarla: después, el cuerpo ya se ha ido a la web. Si la ruta existe, la copia se tira.
+    // Before forwarding it: afterwards, the body has already gone to the site. If the path exists, the capture is dropped.
     let (req, copy) = if wall.traps.has_prompt(trap, &visit) {
         wall.prompts.read(req).await
     } else {
         (req, None)
     };
-    // El sondeo es la propia petición: si la ruta existe, el visitante recibe su respuesta tal
-    // cual. Un canario nuestro no se pregunta: nadie legítimo lo tiene.
+    // The probe is the request itself: if the path exists, the visitor gets its response as-is.
+    // A canary of ours is not probed: no legitimate party has one.
     if !visit.has_canary && !wall.traps.known_missing(&visit) {
         let resp = wall.proxy.forward(url, &origin, req).await;
         if !wall.traps.hits_decoy(&visit, resp.status()) {

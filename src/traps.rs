@@ -1,4 +1,4 @@
-//! Rutas-trampa: cuándo toca servir un cebo y cómo.
+//! Trap paths: when to serve a decoy and how.
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -27,11 +27,11 @@ use crate::{
     log::{Event, Log},
 };
 
-/// Una ruta que ha contestado algo distinto de 404 no lleva cebo en este tiempo, aunque luego
-/// dé algún 404: es una ruta real (una API que no encuentra un elemento, una página con sesión).
+/// A path that answered something other than 404 carries no decoy for this long, even if it later
+/// returns a 404: it is a real path (an API that cannot find an item, a page behind a session).
 pub const ALIVE: Duration = Duration::from_secs(24 * 3600);
 const MAX_CACHE: usize = 10_000;
-/// Con estas, una web puede contestar como si se le pidiera otra ruta u otro sitio.
+/// With these, a site can answer as if another path or another host had been requested.
 const CAMBIAN_LA_RUTA: [&str; 7] = [
     "x-forwarded-host",
     "x-forwarded-proto",
@@ -42,7 +42,7 @@ const CAMBIAN_LA_RUTA: [&str; 7] = [
     "x-http-method-override",
 ];
 
-/// Trampa añadida en la config, aparte del catálogo.
+/// A trap added in the config, apart from the catalog.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Extra {
@@ -55,8 +55,8 @@ pub struct Extra {
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Probe {
-    /// Cuánto se recuerda que una ruta da 404. Una página nueva puede tardar esto en verse
-    /// si su ruta coincide con un cebo.
+    /// How long a 404 on a path is remembered. A new page may take this long to show up
+    /// if its path matches a decoy.
     cache_seconds: u64,
 }
 
@@ -88,7 +88,7 @@ struct Trap {
     tarpit: bool,
 }
 
-/// Lo que hace falta de la petición una vez reenviada.
+/// What is needed from the request once it has been forwarded.
 pub struct Visit {
     method: Method,
     uri: String,
@@ -101,7 +101,7 @@ pub struct Visit {
 }
 
 impl Visit {
-    /// Con cookie, clave o cuerpo, un 404 puede ser solo de esa petición: ni usa la caché ni la llena.
+    /// With a cookie, key or body, a 404 may be specific to that request: it neither uses nor fills the cache.
     fn is_any(&self) -> bool {
         self.key.is_none()
             && !self.has_body
@@ -114,12 +114,12 @@ impl Visit {
         [self.method.as_str().into(), host.to_ascii_lowercase(), self.path.clone().into()]
     }
 
-    /// Que una ruta exista vale para toda ella, con cualquier query.
+    /// That a path exists holds for the whole path, with any query.
     fn as_alive(&self) -> Fingerprint {
         fingerprint(self.parts().iter().map(Vec::as_slice))
     }
 
-    /// Que falte solo vale para otra petición igual: si no, un 404 provocado taparía la página real.
+    /// That it is missing holds only for an identical request: otherwise a forced 404 would hide the real page.
     fn as_missing(&self) -> Fingerprint {
         let cambian = CAMBIAN_LA_RUTA.map(|n| join(&self.headers, n).unwrap_or_default().into_bytes());
         let parts = self.parts();
@@ -129,16 +129,16 @@ impl Visit {
 
 pub struct Traps {
     list: Vec<Trap>,
-    /// Aparte, para que llenar una de 404 no haga olvidar las rutas que existen.
+    /// Separate, so that filling one with 404s does not make the existing paths be forgotten.
     alive: Mutex<Store>,
     missing: Mutex<Store>,
     tarpit: Tarpit,
     slots: Arc<Semaphore>,
     secret: Secret,
     issued: Issued,
-    /// Ruta de la pasarela falsa a la que apuntan los canarios.
+    /// Path of the fake gateway the canaries point to.
     gateway: Option<&'static str>,
-    /// Modo crédulo: con la clave-canario, 200 plausible en vez del 429 de cuota (apagado por defecto).
+    /// Credulous mode: with the canary key, a plausible 200 instead of the 429 quota error (off by default).
     credulous: bool,
     log: Arc<Log>,
     alert: Arc<Alert>,
@@ -182,13 +182,13 @@ impl Traps {
         })
     }
 
-    /// Enciende el modo crédulo (ver `Contexto::credulo`).
+    /// Turns on credulous mode (see `Context::credulous`).
     pub fn with_credulous(mut self, credulous: bool) -> Self {
         self.credulous = credulous;
         self
     }
 
-    /// Elige a dónde apuntan los canarios: una ruta que el muro atienda de verdad.
+    /// Chooses where the canaries point: a path the wall actually serves.
     pub fn with_gateway(mut self, allowed: impl Fn(&str) -> bool) -> Self {
         self.gateway = ["/llm/v1", "/litellm/v1", "/v1"].into_iter().find(|p| {
             let path = format!("{p}/chat/completions");
@@ -198,7 +198,7 @@ impl Traps {
         self
     }
 
-    /// Rutas exactas, para robots.txt.
+    /// Exact paths, for robots.txt.
     pub fn exact_paths(&self) -> Vec<String> {
         let mut v: Vec<String> = Vec::new();
         for t in &self.list {
@@ -216,7 +216,7 @@ impl Traps {
         self.list.iter().map(|t| t.name.as_str())
     }
 
-    /// Posición de la trampa que casa con la ruta, si hay alguna.
+    /// Position of the trap matching the path, if any.
     pub fn find(&self, path: &str) -> Option<usize> {
         let path = normalize(path);
         self.list.iter().position(|t| t.pattern.matches(&path))
@@ -236,7 +236,7 @@ impl Traps {
         }
     }
 
-    /// Ya se sabe que da 404: no hace falta molestar al upstream.
+    /// It is already known to return 404: no need to bother the upstream.
     pub fn known_missing(&self, v: &Visit) -> bool {
         let now = Instant::now();
         v.is_any()
@@ -244,7 +244,7 @@ impl Traps {
             && !self.alive.take().remembers(&v.as_alive(), now)
     }
 
-    /// Lo que ha contestado el upstream decide: solo hay cebo donde no hay nada.
+    /// What the upstream answered decides: there is a decoy only where there is nothing.
     pub fn hits_decoy(&self, v: &Visit, status: StatusCode) -> bool {
         let now = Instant::now();
         if status.is_server_error() {
@@ -259,11 +259,11 @@ impl Traps {
             }
             return true;
         }
-        // La ruta existe de verdad solo si el upstream lo confirma con un código sobre el
-        // recurso (2xx/3xx) o una barrera de acceso (401/403). Un 4xx sobre la *petición*
-        // (400, 405, 413, 414, 416, 429, 431...) no dice nada de si la ruta existe: no
-        // envenena el cebo (lo marcaría vivo 24 h con una sola petición manipulada), solo
-        // hace que no se sirva esta vez.
+        // The path really exists only if the upstream confirms it with a status about the
+        // resource (2xx/3xx) or an access barrier (401/403). A 4xx about the *request*
+        // (400, 405, 413, 414, 416, 429, 431...) says nothing about whether the path exists: it does not
+        // poison the decoy (it would mark it alive for 24 h with a single crafted request), it only
+        // keeps it from being served this time.
         if status.is_success()
             || status.is_redirection()
             || matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
@@ -273,7 +273,7 @@ impl Traps {
         false
     }
 
-    /// Es la pasarela falsa y no consta que la web tenga ahí una API de verdad.
+    /// It is the fake gateway and there is no record that the site has a real API there.
     pub fn has_prompt(&self, trap: usize, v: &Visit) -> bool {
         self.list[trap].decoy == Decoy::Gateway
             && !self.alive.take().remembers(&v.as_alive(), Instant::now())
@@ -303,7 +303,7 @@ impl Traps {
             path: truncate(&without_values(&v.uri)),
             user_agent: text("user-agent").unwrap_or_default(),
             trap: t.name.clone(),
-            // Con HEAD no viaja el cuerpo: nadie se ha llevado la clave.
+            // With HEAD the body does not travel: no one took the key.
             canary: canary.filter(|_| v.method != Method::HEAD && !r.body.is_empty()),
             presented_key: v
                 .key
@@ -367,18 +367,18 @@ impl Traps {
         })
     }
 
-    /// Vuelve a hacer la respuesta de un toque ya registrado, con la clave que se llevó ese bot. No se
-    /// registra ni avisa. `None`: ya no existe esa trampa.
+    /// Rebuilds the response of an already-logged hit, with the key that bot took. It is neither
+    /// logged nor alerted. `None`: that trap no longer exists.
     pub fn replay(&self, e: &Event) -> Option<(Reply, Option<Value>)> {
         let t = self.list.iter().find(|t| t.name == e.trap)?;
         let full = if e.path.starts_with('/') { format!("http://web{}", e.path) } else { e.path.clone() };
         let path = reqwest::Url::parse(&full).ok()?.path().to_string();
-        // De una clave ajena solo se guardan los extremos: se rellena para que OpenAI la enmascarase igual.
+        // Of a foreign key only the ends are stored: it is padded so OpenAI would mask it the same way.
         let key = e.presented_key.as_ref().map(|c| match c.split_once('…') {
             Some((ini, end)) if !e.canary_used && !end.is_empty() => format!("{ini}…………{}{end}", "*".repeat(9)),
             _ => c.clone(),
         });
-        // El esquema no se guarda: de puertas afuera es https.
+        // The scheme is not stored: from the outside it is https.
         let local = ["localhost", "127.0.0.1"].iter().any(|h| e.host.split(':').next() == Some(h));
         let v = Visit {
             method: e.method.parse().unwrap_or_default(),
@@ -399,8 +399,8 @@ impl Traps {
         json!({ "chunk": c.chunk_bytes.max(1), "pause_ms": c.pause_ms, "max_seconds": c.max_seconds })
     }
 
-    /// Lo que recibiría un bot, para el panel: ni se registra ni avisa, y el canario no es de nadie.
-    /// Sin trampa activa, lo que daría con su familia encendida. `None`: no está en el catálogo.
+    /// What a bot would receive, for the panel: neither logged nor alerted, and the canary belongs to no one.
+    /// With no active trap, what it would give with its family on. `None`: it is not in the catalog.
     pub fn preview(
         &self,
         trap: Option<usize>,
@@ -427,7 +427,7 @@ impl Traps {
         Some((self.prepare(decoy, &v, &canary), drip_body.then(|| self.drip())))
     }
 
-    /// Suelta el cuerpo a trocitos; la plaza se libera al acabar o si el cliente se va.
+    /// Releases the body in little chunks; the slot frees up when it finishes or if the client leaves.
     fn drip_body(&self, body: Bytes, slot: OwnedSemaphorePermit) -> Body {
         let chunk = self.tarpit.chunk_bytes.max(1);
         let pause = Duration::from_millis(self.tarpit.pause_ms);
@@ -456,7 +456,7 @@ fn headers(host: &str, scheme: &'static str) -> HeaderMap {
     headers
 }
 
-/// La web tal como la pidió el visitante, para que el cebo lo lleve a la pasarela falsa.
+/// The site as the visitor requested it, so the decoy points them to the fake gateway.
 fn public_base(headers: &HeaderMap) -> String {
     let host = headers
         .get(header::HOST)
@@ -467,7 +467,7 @@ fn public_base(headers: &HeaderMap) -> String {
     format!("{}://{host}", if https { "https" } else { "http" })
 }
 
-/// La query sin los valores, que pueden ser datos de alguien: quedan los nombres de los parámetros.
+/// The query without the values, which may be someone's data: the parameter names remain.
 fn without_values(uri: &str) -> String {
     let Some((path, query)) = uri.split_once('?') else { return uri.into() };
     let name = |n: &str| n.len() <= 40 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.[]".contains(&b));
@@ -487,8 +487,8 @@ fn truncate(s: &str) -> String {
     s.chars().take(512).collect()
 }
 
-/// Las tres cabeceras habituales para mandar una clave de API, y, si no, la query
-/// (`?api_key=…` o `?key=…`): algunos clientes meten la clave en la URL (G12).
+/// The three usual headers for sending an API key, and, failing that, the query
+/// (`?api_key=…` or `?key=…`): some clients put the key in the URL (G12).
 fn presented_key(headers: &HeaderMap, query: Option<&str>) -> Option<String> {
     let value = |n: &str| headers.get(n)?.to_str().ok().map(str::trim);
     let bearer = value("authorization").and_then(|v| {
@@ -503,7 +503,7 @@ fn presented_key(headers: &HeaderMap, query: Option<&str>) -> Option<String> {
         .or_else(|| key_in_query(query?))
 }
 
-/// Busca la clave en los parámetros `api_key` o `key` de la query.
+/// Looks for the key in the query's `api_key` or `key` parameters.
 fn key_in_query(query: &str) -> Option<String> {
     query.split('&').find_map(|p| {
         let (n, v) = p.split_once('=')?;
@@ -511,7 +511,7 @@ fn key_in_query(query: &str) -> Option<String> {
     })
 }
 
-/// Puede ser la clave real de un tercero: no se guarda entera.
+/// It may be a third party's real key: it is not stored in full.
 pub fn mask(key: &str) -> String {
     let n = key.chars().count();
     if n < 16 {
@@ -526,24 +526,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn la_clave_se_detecta_en_la_query() {
-        // Algunos clientes mandan la clave en la URL en vez de en una cabecera (G12).
+    fn the_key_is_detected_in_the_query() {
+        // Some clients send the key in the URL instead of in a header (G12).
         assert_eq!(key_in_query("api_key=sk-abc123").as_deref(), Some("sk-abc123"));
         assert_eq!(key_in_query("a=1&key=sk-xyz&b=2").as_deref(), Some("sk-xyz"));
-        // Nada que sacar: ni parámetro conocido, ni valor vacío.
+        // Nothing to extract: no known parameter, no empty value.
         assert_eq!(key_in_query("foo=bar&baz"), None);
         assert_eq!(key_in_query("api_key="), None);
     }
 
     #[test]
-    fn clave_presentada_prefiere_la_cabecera_y_si_no_cae_a_la_query() {
+    fn presented_key_prefers_the_header_and_otherwise_falls_back_to_the_query() {
         let mut headers = HeaderMap::new();
         headers.insert("authorization", "Bearer sk-de-cabecera".parse().unwrap());
-        // Con cabecera, se usa la cabecera aunque la query traiga otra.
+        // With a header, the header is used even if the query carries another.
         assert_eq!(presented_key(&headers, Some("api_key=sk-de-query")).as_deref(), Some("sk-de-cabecera"));
-        // Sin cabecera, se usa la de la query.
+        // Without a header, the one from the query is used.
         assert_eq!(presented_key(&HeaderMap::new(), Some("api_key=sk-de-query")).as_deref(), Some("sk-de-query"));
-        // Sin ninguna de las dos, nada.
+        // With neither, nothing.
         assert_eq!(presented_key(&HeaderMap::new(), None), None);
         assert_eq!(presented_key(&HeaderMap::new(), Some("foo=bar")), None);
     }

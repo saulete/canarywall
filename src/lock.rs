@@ -1,4 +1,4 @@
-//! Un `Mutex` cuyo dueño falló no puede tumbar todo lo que venga detrás: se sigue con lo que haya.
+//! A `Mutex` whose owner panicked must not take down everyone behind it: we carry on with what we have.
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub trait Take<T> {

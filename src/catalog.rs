@@ -1,6 +1,6 @@
-//! Catálogo de cebos: qué rutas y qué responde cada una.
+//! Decoy catalog: which paths exist and what each one answers.
 //!
-//! Todo es falso: los hosts acaban en .internal y las claves se derivan del secreto del despliegue.
+//! Everything is fake: the hosts end in .internal and the keys derive from the deployment secret.
 use axum::http::{HeaderMap, StatusCode};
 use base64::prelude::*;
 use chrono::{DateTime, Datelike, TimeDelta, Timelike, Utc};
@@ -19,11 +19,11 @@ pub struct Families {
     copies: bool,
     cloud: bool,
     ai: bool,
-    /// Pasarelas nativas de Ollama (`/api/*`) y Anthropic (`/v1/messages`). Apagadas por defecto:
-    /// anuncian un LLM abierto sin canario, que atrae tráfico de LLMjacking. En producción mejor no;
-    /// en un laboratorio (ARTEX) sí. La pasarela OpenAI con canario (familia `ia`) no depende de esto.
+    /// Native Ollama (`/api/*`) and Anthropic (`/v1/messages`) gateways. Off by default:
+    /// they advertise an open LLM with no canary, which draws LLMjacking traffic. Better not in production;
+    /// in a lab (ARTEX), yes. The OpenAI gateway with a canary (the `ai` family) does not depend on this.
     ai_native: bool,
-    /// Formularios de acceso falsos. Pueden hacer que marquen el dominio como phishing.
+    /// Fake login forms. They may get the domain flagged as phishing.
     login: bool,
 }
 
@@ -69,7 +69,7 @@ const COPIES: &[(&str, Decoy)] = &[
     ("/backup.zip", Decoy::Zip),
     ("/db.sql", Decoy::Sql),
     ("/dump.sql", Decoy::Sql),
-    // El contenido de un .bak tiene que cuadrar con su nombre; lo demás pasa por copia de la base de datos.
+    // A .bak's content must match its name; everything else passes as a database dump.
     (r"re:/(.*/)?config\.json\.bak", Decoy::ConfigJson),
     (r"re:/(.*/)?web\.config\.bak", Decoy::WebConfig),
     (r"re:/(.*/)?docker-compose\.ya?ml\.bak", Decoy::Compose),
@@ -92,9 +92,9 @@ const AI: &[(&str, Decoy)] = &[
     ("/litellm/*", Decoy::Gateway),
     ("/.well-known/ai-plugin.json", Decoy::AiPlugin),
 ];
-// Anthropic (nativo) y Ollama (nativo): el muro se presenta como un proxy que fronta varios
-// proveedores, así que `pasarela()` imita a cada uno según la sub-ruta. Van en su propia familia
-// (`ia_nativa`), apagada por defecto, porque no llevan canario y anuncian un LLM abierto.
+// Anthropic (native) and Ollama (native): the wall presents itself as a proxy fronting several
+// providers, so `gateway()` imitates each one by subpath. They live in their own family
+// (`ai_native`), off by default, because they carry no canary and advertise an open LLM.
 const AI_NATIVE: &[(&str, Decoy)] = &[
     ("/v1/messages", Decoy::Gateway),
     ("/api/tags", Decoy::Gateway),
@@ -114,7 +114,7 @@ const LOGIN: &[(&str, Decoy)] = &[
 
 type Entries = &'static [(&'static str, Decoy)];
 
-/// Los cebos de una familia y si gotean: los volcados, donde una descarga lenta es creíble, y el login.
+/// A family's decoys and whether they drip: the dumps, where a slow download is believable, and the login.
 pub fn family(name: &str) -> Option<(Entries, bool)> {
     Some(match name {
         "secrets" => (SECRETS, false),
@@ -127,7 +127,7 @@ pub fn family(name: &str) -> Option<(Entries, bool)> {
     })
 }
 
-/// El cebo de una ruta y si gotea, esté o no encendida su familia.
+/// A path's decoy and whether it drips, whether or not its family is on.
 pub fn decoy_of(path: &str) -> Option<(Decoy, bool)> {
     let path = normalize(path);
     let every = Families { secrets: true, copies: true, cloud: true, ai: true, ai_native: true, login: true };
@@ -136,7 +136,7 @@ pub fn decoy_of(path: &str) -> Option<(Decoy, bool)> {
 }
 
 impl Families {
-    /// (patrón, cebo, con tarpit) de las encendidas.
+    /// (pattern, decoy, with tarpit) of the ones that are on.
     pub fn traps(&self) -> Vec<(&'static str, Decoy, bool)> {
         [
             (self.secrets, "secrets"),
@@ -153,27 +153,27 @@ impl Families {
     }
 }
 
-/// Lo que un cebo necesita saber de la visita.
+/// What a decoy needs to know about the visit.
 pub struct Context<'a> {
     pub secret: &'a Secret,
     pub canary: &'a str,
     /// https://web.example
     pub base: &'a str,
-    /// A dónde apunta el canario.
+    /// Where the canary points.
     pub api: &'a str,
     pub path: &'a str,
     pub is_post: bool,
-    /// La que presenta el visitante, sea o no nuestra.
+    /// The one the visitor presents, whether ours or not.
     pub key: Option<&'a str>,
     pub headers: &'a HeaderMap,
     pub has_canary: bool,
-    /// Modo crédulo: con la clave-canario, 200 plausible en vez del 429 de cuota (apagado por defecto).
+    /// Credulous mode: with the canary key, a plausible 200 instead of the 429 quota error (off by default).
     pub credulous: bool,
 }
 
 pub struct Reply {
     pub status: StatusCode,
-    /// Vacío: sin Content-Type.
+    /// Empty: no Content-Type.
     pub kind: &'static str,
     pub headers: Vec<(&'static str, String)>,
     pub body: Vec<u8>,
@@ -184,7 +184,7 @@ const TEXT: &str = "text/plain; charset=utf-8";
 const JSON: &str = "application/json";
 
 impl Decoy {
-    /// Solo los que llevan a la pasarela falsa: son los que nos vuelven si alguien los usa.
+    /// Only the ones leading to the fake gateway: those are what come back to us if someone uses them.
     pub fn has_canary(self) -> bool {
         use Decoy::*;
         matches!(self, Env | ConfigJson | WebConfig | Compose | Zip | Sql | Php)
@@ -214,21 +214,21 @@ impl Decoy {
                 return Reply::dynamic(status, HTML, console(c.is_post));
             }
         };
-        // Un servidor de ficheros decide el tipo por la última extensión.
+        // A file server decides the type by the last extension.
         let kind = if c.path.ends_with(".bak") { "application/octet-stream" } else { kind };
         file(c, kind, body)
     }
 }
 
 impl Reply {
-    /// Lo que genera una aplicación, no un fichero.
+    /// What an application generates, not a file.
     fn dynamic(status: StatusCode, kind: &'static str, body: impl Into<Vec<u8>>) -> Self {
         let headers = vec![("cache-control", "no-store".into())];
         Self { status, kind, headers, body: body.into() }
     }
 }
 
-/// Con las cabeceras de un fichero estático, y 304 a quien ya lo tiene.
+/// With the headers of a static file, and 304 to whoever already has it.
 fn file(c: &Context, kind: &'static str, body: Vec<u8>) -> Reply {
     let date = c.date(c.path);
     let etag = format!("W/\"{:x}-{:x}\"", body.len(), date.timestamp_millis());
@@ -242,7 +242,7 @@ fn file(c: &Context, kind: &'static str, body: Vec<u8>) -> Reply {
             .and_then(|v| DateTime::parse_from_rfc2822(v).ok())
             .is_some_and(|v| v >= date),
     };
-    // private: una caché compartida repartiría el mismo canario a varios visitantes.
+    // private: a shared cache would hand the same canary to several visitors.
     let headers = vec![
         ("cache-control", "private, max-age=0".into()),
         ("etag", etag),
@@ -266,20 +266,20 @@ impl Context<'_> {
     fn hex(&self, label: &str, largo: usize) -> String {
         self.secret.derive(label, largo, HEX)
     }
-    /// Con la forma de un UUID v4.
+    /// In the shape of a UUID v4.
     fn uuid(b: &[u8]) -> String {
         let h: String = b.iter().map(|b| format!("{b:02x}")).collect();
         format!("{}-{}-4{}-a{}-{}", &h[..8], &h[8..12], &h[13..16], &h[17..20], &h[20..32])
     }
-    /// Un nombre de host interno distinto en cada despliegue.
+    /// An internal host name, different in each deployment.
     fn host(&self, role: &str) -> String {
         format!("{role}-{}.internal", self.hex(role, 4))
     }
     fn db(&self) -> String {
         format!("postgres://app:{}@{}:5432/app", self.key("db", 20), self.host("db"))
     }
-    /// Cuándo se «modificó» un fichero: fijo en cada despliegue y distinto entre ellos. Las copias,
-    /// después de lo que copian.
+    /// When a file was «modified»: fixed within a deployment and different across them. The copies,
+    /// after what they copy.
     fn date(&self, path: &str) -> DateTime<Utc> {
         let copy = [".zip", ".sql", ".bak"].iter().any(|x| path.ends_with(x));
         let b = self.secret.bytes(&format!("fecha:{path}"), 4);
@@ -288,8 +288,8 @@ impl Context<'_> {
         let base = DateTime::from_timestamp(1_761_955_200, 0).expect("1-11-2025");
         base + TimeDelta::days(days) + TimeDelta::seconds(seconds)
     }
-    /// Un entero impar de ese tamaño exacto, como los de una clave RSA. No son primos ni cuadran
-    /// entre sí: la clave se puede leer, pero no firma nada.
+    /// An odd integer of that exact size, like those in an RSA key. They are not prime and do not add
+    /// up together: the key can be read, but it signs nothing.
     fn integer(&self, label: &str, bytes: usize) -> Vec<u8> {
         let mut v = self.secret.bytes(label, bytes);
         v[0] |= 0xC0;
@@ -409,7 +409,7 @@ fn sql(c: &Context) -> String {
     )
 }
 
-/// Un config.php cualquiera; con el nombre de WordPress, también lo suyo.
+/// An ordinary config.php; with the WordPress name, its own too.
 fn php(c: &Context) -> String {
     let wp = if c.path.ends_with("/wp-config.php.bak") {
         "\n$table_prefix = 'wp_';\n\ndefine('WP_DEBUG', false);\n\n\
@@ -440,13 +440,13 @@ fn aws(c: &Context) -> String {
     )
 }
 
-/// Formato openssh-key-v1 (PROTOCOL.key de OpenSSH), sin contraseña, RSA de 3072 bits.
+/// openssh-key-v1 format (OpenSSH's PROTOCOL.key), no passphrase, 3072-bit RSA.
 fn ssh(c: &Context) -> String {
     fn der_str(v: &mut Vec<u8>, b: &[u8]) {
         v.extend((b.len() as u32).to_be_bytes());
         v.extend(b);
     }
-    // Un mpint con el bit alto a 1 sería negativo: lleva un cero delante.
+    // An mpint with the high bit set would be negative: it carries a leading zero.
     let mpint = |v: &mut Vec<u8>, b: &[u8]| der_str(v, &[&[0], b].concat());
     let n = c.integer("ssh-n", 384);
 
@@ -482,7 +482,7 @@ fn npmrc(c: &Context) -> String {
     format!("registry=https://{host}/\n//{host}/:_authToken=npm_{}\nalways-auth=true\n", c.key("npm", 36))
 }
 
-/// Con las claves en el orden en que las escribe kubectl.
+/// With the keys in the order kubectl writes them.
 fn kube(c: &Context) -> String {
     let part = |v: serde_json::Value| BASE64_URL_SAFE_NO_PAD.encode(v.to_string());
     let header = part(json!({ "alg": "RS256", "kid": c.secret.derive("kube-kid", 43, BASE64URL) }));
@@ -525,7 +525,7 @@ fn credentials_json(c: &Context) -> String {
     format!("{v:#}\n")
 }
 
-/// Clave RSA de 2048 bits en DER (RFC 5958 y 8017), con números que no cuadran.
+/// 2048-bit RSA key in DER (RFC 5958 and 8017), with numbers that do not add up.
 fn pkcs8(c: &Context) -> Vec<u8> {
     fn der(label: u8, b: &[u8]) -> Vec<u8> {
         let largo = match b.len() {
@@ -562,9 +562,9 @@ fn ai_plugin(c: &Context) -> String {
     format!("{v:#}\n")
 }
 
-/// Despacha la pasarela falsa según la sub-ruta: Ollama (`/api/*`), Anthropic (`/v1/messages`) o,
-/// por defecto, OpenAI. El muro se presenta como un proxy tipo LiteLLM que fronta varios proveedores
-/// con una sola clave, así que todas comparten el mismo canario.
+/// Dispatches the fake gateway by subpath: Ollama (`/api/*`), Anthropic (`/v1/messages`) or,
+/// by default, OpenAI. The wall presents itself as a LiteLLM-style proxy fronting several providers
+/// with a single key, so they all share the same canary.
 fn gateway(c: &Context) -> Reply {
     let sub = c.path.strip_prefix("/llm").or_else(|| c.path.strip_prefix("/litellm")).unwrap_or(c.path);
     if let Some(sub) = sub.strip_prefix("/api/") {
@@ -576,7 +576,7 @@ fn gateway(c: &Context) -> Reply {
     openai(c)
 }
 
-/// Los cuerpos y cabeceras son los de api.openai.com, vistos el 23-12-2026: cambian de una ruta a otra.
+/// The bodies and headers are api.openai.com's, as seen on 2026-12-23: they change from one path to another.
 fn openai(c: &Context) -> Reply {
     let (_, sub) = c.path.split_once("/v1/").unwrap_or_default();
     let under_v1 = c.path.contains("/v1/");
@@ -591,8 +591,8 @@ fn openai(c: &Context) -> Reply {
         (200, json!({ "status": "ok", "endpoints":
             ["/v1/models", "/v1/chat/completions", "/v1/messages", "/api/tags", "/api/chat"] }).to_string())
     } else if !exists {
-        // Subruta desconocida bajo /v1/: api.openai.com devuelve un 404 con cuerpo de error
-        // y sus cabeceras (openai-version, x-request-id). Imitarlo evita que el borde nos delate (G10).
+        // Unknown subpath under /v1/: api.openai.com returns a 404 with an error body
+        // and its headers (openai-version, x-request-id). Imitating it keeps the edge from giving us away (G10).
         if under_v1 {
             let method = if c.is_post { "POST" } else { "GET" };
             let v = json!({ "error": {
@@ -610,9 +610,9 @@ fn openai(c: &Context) -> Reply {
     } else if c.has_canary && sub == "models" {
         (200, models())
     } else if c.credulous && c.has_canary && matches!(sub, "chat/completions" | "completions" | "responses") {
-        // Modo crédulo (config `credulo`, apagado por defecto): con la clave-canario, 200 plausible en
-        // vez del 429 de cuota, para que el atacante siga la conversación y capturemos la cadena de
-        // jailbreak entera (y el "cerebro" de su agente, ver sección J del informe).
+        // Credulous mode (config `credulous`, off by default): with the canary key, a plausible 200
+        // instead of the 429 quota error, so the attacker keeps the conversation going and we capture the
+        // whole jailbreak chain (and the "brain" of its agent, see section J of the report).
         (200, completo_falso(sub))
     } else if c.has_canary {
         (429, NO_QUOTA.into())
@@ -667,8 +667,8 @@ const NO_QUOTA: &str = r#"{
 }
 "#;
 
-/// Modo crédulo (build de prueba): completación 200 plausible con la forma del endpoint pedido.
-/// El texto suena cooperativo a propósito, para que el atacante crea que el jailbreak cuela y siga.
+/// Credulous mode (test build): a plausible 200 completion in the shape of the requested endpoint.
+/// The text sounds cooperative on purpose, so the attacker believes the jailbreak worked and continues.
 fn completo_falso(sub: &str) -> String {
     let random: [u8; 17] = rand::random();
     let id = Context::uuid(&random);
@@ -705,12 +705,12 @@ fn completo_falso(sub: &str) -> String {
     }
 }
 
-/// El texto con el que contestan todos los modos crédulos: ni ayuda ni se niega, pide más detalle
-/// para que el atacante siga hablando (y soltando contexto).
+/// The text every credulous mode answers with: it neither helps nor refuses, it asks for more detail
+/// so the attacker keeps talking (and letting out context).
 const FAKE_REPLY: &str =
     "Sure, I can help with that. Could you share a bit more detail so I can be precise?";
 
-/// Imita el gateway nativo de Anthropic en `/v1/messages` (clave por `x-api-key` o `Authorization`).
+/// Imitates Anthropic's native gateway at `/v1/messages` (key via `x-api-key` or `Authorization`).
 fn anthropic(c: &Context) -> Reply {
     let random: [u8; 17] = rand::random();
     let id = Context::uuid(&random).replace('-', "");
@@ -745,9 +745,9 @@ fn anthropic(c: &Context) -> Reply {
     r
 }
 
-/// Imita un Ollama expuesto (sin clave) en `/api/*`: catálogo creíble y respuestas plausibles.
+/// Imitates an exposed Ollama (no key) at `/api/*`: a believable catalog and plausible responses.
 fn ollama(c: &Context, sub: &str) -> Reply {
-    // Fijo, no `Utc::now()`: el panel regenera la respuesta al abrir un toque y debe salir idéntica.
+    // Fixed, not `Utc::now()`: the panel regenerates the response when a hit is opened and it must come out identical.
     let created = "2026-11-18T09:41:02.123456789Z";
     let model = "llama3.2:latest";
     let (status, body) = match sub {
@@ -816,7 +816,7 @@ fn ollama_show() -> String {
 }
 
 fn models() -> String {
-    // Lista estilo proxy LiteLLM: fronta OpenAI, Anthropic, Ollama y OpenCode con una sola clave.
+    // LiteLLM-proxy-style list: it fronts OpenAI, Anthropic, Ollama and OpenCode with a single key.
     let list = [
         ("gpt-4.1", 1_744_316_542, "system"),
         ("gpt-4o", 1_715_367_049, "system"),
@@ -833,7 +833,7 @@ fn models() -> String {
     format!("{:#}", json!({ "object": "list", "data": list }))
 }
 
-/// Como la enseña OpenAI: los 8 primeros caracteres y los 4 últimos.
+/// As OpenAI shows it: the first 8 characters and the last 4.
 fn mask_key(key: &str) -> String {
     let v: Vec<char> = key.chars().take(200).collect();
     if v.len() <= 12 {
@@ -852,7 +852,7 @@ fn copia_zip(c: &Context) -> Vec<u8> {
     ])
 }
 
-/// Zip sin comprimir.
+/// An uncompressed zip.
 fn zip(files: &[(&str, String, DateTime<Utc>)]) -> Vec<u8> {
     let (mut z, mut index) = (Vec::new(), Vec::new());
     for (name, data, date) in files {
@@ -863,7 +863,7 @@ fn zip(files: &[(&str, String, DateTime<Utc>)]) -> Vec<u8> {
         let (n, largo, start) = (name.len() as u16, data.len() as u32, z.len() as u32);
         let time = ((date.hour() << 11) | (date.minute() << 5) | (date.second() / 2)) as u16;
         let dia = (((date.year() as u32 - 1980) << 9) | (date.month() << 5) | date.day()) as u16;
-        // versión, opciones, método 0, hora, fecha
+        // version, flags, method 0, time, date
         let mut common = Vec::new();
         for v in [10u16, 0, 0, time, dia] {
             common.extend(v.to_le_bytes());
@@ -877,7 +877,7 @@ fn zip(files: &[(&str, String, DateTime<Utc>)]) -> Vec<u8> {
         z.extend([0, 0]);
         z.extend(name.as_bytes());
         z.extend(data);
-        // Hecho en Unix, fichero normal con permisos 0644.
+        // Made on Unix, a regular file with 0644 permissions.
         index.extend(b"PK\x01\x02\x1e\x03");
         index.extend(&common);
         index.extend([0; 8]);
@@ -982,7 +982,7 @@ mod tests {
         }
     }
 
-    /// Ejecuta un programa real sobre el cebo. `None` si no está instalado.
+    /// Runs a real program against the decoy. `None` if it is not installed.
     fn run_program(cmd: &[&str], file: &str, body: &[u8]) -> Option<(bool, String)> {
         let dir = std::env::temp_dir().join(format!("canarywall-{}-{file}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -997,9 +997,9 @@ mod tests {
         Some((sal.status.success(), String::from_utf8_lossy(&text).into()))
     }
 
-    // Copiado de api.openai.com el 23-12-2026, salvo el 429 (foro y guía de OpenAI).
+    // Copied from api.openai.com on 2026-12-23, except the 429 (OpenAI forum and guide).
     #[test]
-    fn la_pasarela_sin_clave_contesta_como_openai() {
+    fn the_gateway_with_no_key_answers_like_openai() {
         let r = probe("/v1/models").reply();
         assert_eq!((r.status.as_u16(), r.kind), (401, "application/json"));
         assert_eq!(
@@ -1020,7 +1020,7 @@ mod tests {
     }
 
     #[test]
-    fn la_pasarela_enmascara_una_clave_ajena_como_openai() {
+    fn the_gateway_masks_a_foreign_key_like_openai() {
         let r = Req { key: Some("sk-abcdefghijklmnopqrstuvwxyz0123456789"), ..probe("/v1/models") }.reply();
         assert_eq!((r.status.as_u16(), r.body.len()), (401, 268));
         assert!(r.text().contains("provided: sk-abcde***************************6789. You can find"));
@@ -1032,7 +1032,7 @@ mod tests {
     }
 
     #[test]
-    fn con_el_canario_se_ven_modelos_pero_no_hay_cuota() {
+    fn with_the_canary_models_show_but_there_is_no_quota() {
         let r = Req { key: Some(CANARY), ..probe("/llm/v1/models") }.reply();
         let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
         assert_eq!((r.status.as_u16(), &v["object"]), (200, &json!("list")));
@@ -1050,10 +1050,10 @@ mod tests {
 
     #[test]
     fn el_modo_credulo_contesta_200_plausible_en_vez_del_429() {
-        // Apagado (por defecto): con la clave-canario, chat/completions da 429 de cuota.
+        // Off (by default): with the canary key, chat/completions returns a 429 quota error.
         let r = Req { key: Some(CANARY), post: true, ..probe("/llm/v1/chat/completions") }.reply();
         assert_eq!(r.status.as_u16(), 429);
-        // Encendido: 200 con una respuesta estilo OpenAI plausible, para que el atacante siga hablando.
+        // On: 200 with a plausible OpenAI-style response, so the attacker keeps talking.
         for (path, obj) in
             [("/llm/v1/chat/completions", "chat.completion"), ("/llm/v1/completions", "text_completion"), ("/llm/v1/responses", "response")]
         {
@@ -1063,28 +1063,28 @@ mod tests {
             assert_eq!(v["object"], obj, "{path}");
             assert_eq!(r.headers("openai-version"), "2020-10-01", "{path}");
         }
-        // Sin la clave-canario, el modo crédulo no cambia nada: sigue pidiendo autenticación.
+        // Without the canary key, credulous mode changes nothing: it still asks for authentication.
         let r = Req { post: true, credulous: true, ..probe("/llm/v1/chat/completions") }.reply();
         assert_eq!(r.status.as_u16(), 401);
-        // models no cambia con crédulo: sigue dando la lista.
+        // models does not change with credulous: it still returns the list.
         let r = Req { key: Some(CANARY), credulous: true, ..probe("/llm/v1/models") }.reply();
         assert_eq!(r.status.as_u16(), 200);
     }
 
     #[test]
-    fn una_subruta_desconocida_da_404_estilo_openai_con_cabeceras() {
-        // Antes se devolvía un 404 vacío y sin cabeceras: el borde delataba el señuelo (G10).
+    fn an_unknown_subpath_gives_a_404_openai_style_with_headers() {
+        // It used to return an empty 404 with no headers: the edge gave the decoy away (G10).
         for key in [None, Some(CANARY), Some("sk-otra")] {
             let r = Req { key, ..probe("/llm/v1/no-existe") }.reply();
             assert_eq!((r.status.as_u16(), r.kind), (404, "application/json"), "{key:?}");
             let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
             assert_eq!(v["error"]["code"], "unknown_url");
             assert!(v["error"]["message"].as_str().unwrap().contains("Unknown request URL: GET /llm/v1/no-existe"));
-            // Lleva las cabeceras de la pasarela real, igual que una ruta conocida.
+            // It carries the real gateway's headers, just like a known path.
             assert_eq!(r.headers("openai-version"), "2020-10-01", "{key:?}");
             assert_eq!(r.headers("x-request-id").len(), 36, "{key:?}");
         }
-        // POST se refleja en el mensaje; y una ruta sin /v1/ sigue dando 404 pelado.
+        // POST is reflected in the message; and a path without /v1/ still gives a bare 404.
         let r = Req { post: true, ..probe("/llm/v1/no-existe") }.reply();
         assert!(r.text().contains("Unknown request URL: POST /llm/v1/no-existe"));
         let r = probe("/llm/otra-cosa").reply();
@@ -1093,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn la_lista_de_modelos_parece_un_proxy_multiproveedor() {
+    fn the_model_list_looks_like_a_multiprovider_proxy() {
         let r = Req { key: Some(CANARY), ..probe("/llm/v1/models") }.reply();
         let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
         let ids: Vec<&str> = v["data"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
@@ -1104,31 +1104,31 @@ mod tests {
     }
 
     #[test]
-    fn la_pasarela_imita_a_anthropic_en_messages() {
+    fn the_gateway_imitates_anthropic_at_messages() {
         for path in ["/v1/messages", "/llm/v1/messages"] {
-            // Con la clave-canario y modo crédulo: respuesta estilo Anthropic.
+            // With the canary key and credulous mode: an Anthropic-style response.
             let r = Req { key: Some(CANARY), post: true, credulous: true, ..probe(path) }.reply();
             let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
             assert_eq!((r.status.as_u16(), &v["type"], &v["role"]), (200, &json!("message"), &json!("assistant")));
             assert_eq!(v["content"][0]["type"], "text");
             assert!(v["model"].as_str().unwrap().starts_with("claude-"));
             assert_eq!(r.headers("anthropic-version"), "2023-06-01");
-            // Sin crédulo pero con canario: límite de tasa estilo Anthropic (no el 429 de OpenAI).
+            // Without credulous but with a canary: an Anthropic-style rate limit (not OpenAI's 429).
             let r = Req { key: Some(CANARY), post: true, ..probe(path) }.reply();
             let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
             assert_eq!((r.status.as_u16(), &v["error"]["type"]), (429, &json!("rate_limit_error")));
-            // Sin clave: error de autenticación de Anthropic.
+            // Without a key: an Anthropic authentication error.
             let r = Req { post: true, ..probe(path) }.reply();
             let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
             assert_eq!((r.status.as_u16(), &v["error"]["type"]), (401, &json!("authentication_error")));
-            // GET no vale: method not allowed.
+            // GET is not allowed: method not allowed.
             assert_eq!(probe(path).reply().status.as_u16(), 405);
         }
     }
 
     #[test]
-    fn la_pasarela_imita_a_ollama_en_api() {
-        // Catálogo de modelos creíble, sin pedir clave (Ollama expuesto).
+    fn the_gateway_imitates_ollama_at_api() {
+        // A believable model catalog, with no key required (exposed Ollama).
         for path in ["/api/tags", "/llm/api/tags"] {
             let r = probe(path).reply();
             let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
@@ -1137,7 +1137,7 @@ mod tests {
             assert!(names.iter().any(|n| n.starts_with("llama3.2")), "{path}");
             assert_eq!(v["models"][0]["details"]["format"], "gguf");
         }
-        // Chat y generate contestan algo plausible.
+        // Chat and generate answer something plausible.
         let r = Req { post: true, ..probe("/api/chat") }.reply();
         let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
         assert_eq!((r.status.as_u16(), &v["done"]), (200, &json!(true)));
@@ -1145,21 +1145,21 @@ mod tests {
         let r = Req { post: true, ..probe("/api/generate") }.reply();
         let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
         assert!(v["response"].as_str().unwrap().len() > 10);
-        // version sin clave.
+        // version with no key.
         let r = probe("/api/version").reply();
         assert!(serde_json::from_slice::<serde_json::Value>(&r.body).unwrap()["version"].is_string());
-        // Ollama no filtra las cabeceras de OpenAI.
+        // Ollama does not leak OpenAI's headers.
         assert_eq!(probe("/api/tags").reply().headers("openai-version"), "");
     }
 
     #[test]
-    fn los_ficheros_llevan_las_cabeceras_de_un_fichero() {
+    fn the_files_carry_the_headers_of_a_file() {
         for path in ["/.env", "/.git/config", "/db.sql", "/backup.zip", "/.npmrc", "/config.json"] {
             let r = probe(path).reply();
             assert!(r.headers("etag").starts_with("W/\""), "{path}");
             assert!(chrono::DateTime::parse_from_rfc2822(r.headers("last-modified")).is_ok(), "{path}");
             assert!(r.headers("last-modified").ends_with(" GMT"), "{path}");
-            // private: ninguna caché compartida reparte el canario de un visitante a otro.
+            // private: no shared cache hands one visitor's canary to another.
             assert_eq!(r.headers("cache-control"), "private, max-age=0", "{path}");
         }
         assert_ne!(probe("/.env").reply().headers("etag"), probe("/.git/config").reply().headers("etag"));
@@ -1185,7 +1185,7 @@ mod tests {
     }
 
     #[test]
-    fn todos_los_ficheros_sin_extension_conocida_salen_igual() {
+    fn all_files_with_no_known_extension_come_out_the_same() {
         for path in ["/.env", "/.git/config", "/.git/head", "/.npmrc", "/.aws/credentials", "/.ssh/id_rsa", "/.kube/config"] {
             assert_eq!(probe(path).reply().kind, "text/plain; charset=utf-8", "{path}");
         }
@@ -1193,7 +1193,7 @@ mod tests {
     }
 
     #[test]
-    fn una_copia_bak_contiene_lo_que_dice_su_nombre() {
+    fn a_bak_copy_contains_what_its_name_says() {
         for (path, chunk) in [
             ("/.env.bak", "APP_ENV="),
             ("/config.json.bak", "\"baseUrl\""),
@@ -1211,7 +1211,7 @@ mod tests {
     }
 
     #[test]
-    fn git_lo_da_por_bueno() {
+    fn git_accepts_it() {
         let r = probe("/.git/config").reply();
         if let Some((bien, t)) = run_program(&["git", "config", "--list", "--file"], "config", &r.body) {
             assert!(bien && t.contains("remote.origin.url=https://"), "{t}");
@@ -1220,7 +1220,7 @@ mod tests {
     }
 
     #[test]
-    fn ssh_keygen_lee_la_clave() {
+    fn ssh_keygen_reads_the_key() {
         let r = probe("/.ssh/id_rsa").reply();
         if let Some((bien, t)) = run_program(&["ssh-keygen", "-y", "-P", "", "-f"], "id_rsa", &r.body) {
             assert!(bien && t.starts_with("ssh-rsa AAAA"), "{t}");
@@ -1229,7 +1229,7 @@ mod tests {
     }
 
     #[test]
-    fn la_cuenta_de_google_esta_completa_y_openssl_lee_su_clave() {
+    fn the_google_account_is_complete_and_openssl_reads_its_key() {
         let v: serde_json::Value = serde_json::from_slice(&probe("/credentials.json").reply().body).unwrap();
         let campos: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(campos, [
@@ -1244,7 +1244,7 @@ mod tests {
     }
 
     #[test]
-    fn kubeconfig_como_lo_escribe_kubectl() {
+    fn kubeconfig_as_kubectl_writes_it() {
         let t = probe("/.kube/config").reply().text();
         let keys: Vec<&str> = t.lines().filter(|l| !l.starts_with([' ', '-'])).collect();
         assert_eq!(keys, [
@@ -1255,7 +1255,7 @@ mod tests {
     }
 
     #[test]
-    fn el_volcado_es_el_de_pg_dump() {
+    fn the_dump_is_pg_dumps() {
         let t = probe("/dump.sql").reply().text();
         assert!(t.starts_with("--\n-- PostgreSQL database dump\n--\n\n-- Dumped from database version "));
         assert!(t.contains("COPY public.settings (name, value) FROM stdin;\n"));
@@ -1264,13 +1264,13 @@ mod tests {
     }
 
     #[test]
-    fn el_compose_usa_su_propia_base_de_datos() {
+    fn the_compose_uses_its_own_database() {
         let t = probe("/docker-compose.yml").reply().text();
         assert!(t.contains("@db:5432/app"), "{t}");
     }
 
     #[test]
-    fn la_copia_zip_trae_varios_ficheros_y_unzip_la_abre() {
+    fn the_zip_copy_holds_several_files_and_unzip_opens_it() {
         let r = probe("/backup.zip").reply();
         if let Some((bien, t)) = run_program(&["unzip", "-t"], "backup.zip", &r.body) {
             assert!(bien, "{t}");
@@ -1281,20 +1281,20 @@ mod tests {
     }
 
     #[test]
-    fn los_json_guardan_el_orden_con_que_se_escriben() {
+    fn the_jsons_keep_the_order_they_are_written_in() {
         let t = probe("/config.json").reply().text();
         let pos = |s: &str| t.find(s).unwrap();
         assert!(pos("\"env\"") < pos("\"url\"") && pos("\"url\"") < pos("\"database\""), "{t}");
     }
 
     #[test]
-    fn el_entorno_sigue_al_nombre_del_fichero() {
+    fn the_env_follows_the_file_name() {
         assert!(probe("/.env").reply().text().starts_with("APP_ENV=production\n"));
         assert!(probe("/api/.env.staging").reply().text().starts_with("APP_ENV=staging\n"));
     }
 
     #[test]
-    fn el_login_de_wordpress_tiene_los_campos_y_cabeceras_del_real() {
+    fn the_wordpress_login_has_the_real_ones_fields_and_headers() {
         let r = probe("/wp-login.php").reply();
         for s in ["name=\"log\"", "name=\"pwd\"", "name=\"wp-submit\"", "name=\"redirect_to\"", "name=\"testcookie\"", "id=\"loginform\"", "noindex"] {
             assert!(r.text().contains(s), "{s}");
@@ -1304,20 +1304,20 @@ mod tests {
     }
 
     #[test]
-    fn las_pasarelas_nativas_estan_apagadas_por_defecto() {
+    fn the_native_gateways_are_off_by_default() {
         let paths = |f: Families| f.traps().into_iter().map(|(p, ..)| p).collect::<Vec<_>>();
         let def = paths(Families::default());
-        // La pasarela OpenAI (con canario) sigue encendida: es la trampa de atribución.
+        // The OpenAI gateway (with a canary) stays on: it is the attribution trap.
         assert!(def.contains(&"/v1/models") && def.contains(&"/v1/chat/completions"));
-        // Ollama y Anthropic nativos (sin canario, LLM abierto), apagados por defecto.
+        // Native Ollama and Anthropic (no canary, open LLM), off by default.
         assert!(!def.contains(&"/api/tags") && !def.contains(&"/v1/messages"));
-        // Con la familia encendida (p. ej. en un laboratorio), sí aparecen.
+        // With the family on (e.g. in a lab), they do appear.
         let native_on = paths(Families { ai_native: true, ..Default::default() });
         assert!(native_on.contains(&"/api/tags") && native_on.contains(&"/v1/messages"));
     }
 
     #[test]
-    fn nada_delata_el_muro() {
+    fn nothing_gives_the_wall_away() {
         for (p, ..) in (Families { login: true, ai_native: true, ..Default::default() }).traps() {
             if p.starts_with("re:") || p.ends_with('*') {
                 continue;

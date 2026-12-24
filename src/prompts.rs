@@ -1,7 +1,7 @@
-//! Lo que los bots escriben en la pasarela falsa. Apagado salvo que se pida.
+//! What the bots write in the fake gateway. Off unless requested.
 //!
-//! Todo lo que se guarda aquí lo ha escrito un desconocido: el panel lo enseña siempre como texto. Va en un
-//! fichero aparte del registro, con sus propios topes, y se borra entero al caducar los datos personales.
+//! Everything stored here was written by a stranger: the panel always shows it as text. It goes in a
+//! file separate from the log, with its own caps, and is erased whole when the personal data expires.
 use std::{
     fs::File,
     io::Write,
@@ -23,15 +23,15 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::{canary::Secret, lock::Take, log::Event, traps::mask};
 
-/// Cuerpos en memoria a la vez. Por encima, el toque se registra sin su prompt.
+/// Bodies in memory at once. Above this, the hit is logged without its prompt.
 pub const AT_ONCE: usize = 8;
-/// Lo que se espera a que llegue el cuerpo; pasado, se guarda lo que haya.
+/// How long the body is waited for; after that, whatever there is gets stored.
 pub const WAIT: Duration = Duration::from_secs(5);
-/// Para que una avalancha no eche a los que ya había.
+/// So that a flood does not push out the ones already there.
 pub const PER_MINUTE: u32 = 20;
 const MINUTE: Duration = Duration::from_secs(60);
 const MAX_READ: usize = 1024 * 1024;
-/// El panel carga el fichero entero.
+/// The panel loads the whole file.
 const MAX_FILE: usize = 64 * 1024 * 1024;
 
 #[derive(Deserialize, Serialize)]
@@ -39,11 +39,11 @@ const MAX_FILE: usize = 64 * 1024 * 1024;
 pub struct Config {
     pub prompts: bool,
     file: String,
-    /// Lo que se lee de cada petición, como mucho.
+    /// What is read from each request, at most.
     max_read_bytes: usize,
-    /// Lo que ocupa cada prompt guardado, como mucho.
+    /// The size of each stored prompt, at most.
     max_stored_bytes: usize,
-    /// Prompts que se conservan; los más viejos se borran.
+    /// Prompts that are kept; the oldest are erased.
     max_prompts: usize,
 }
 
@@ -79,12 +79,12 @@ impl Config {
 #[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
 #[serde(rename_all = "kebab-case")]
 pub enum Format {
-    /// Se han entendido los mensajes.
+    /// The messages were understood.
     Messages,
-    /// No es una petición conocida: queda el principio, tal cual.
+    /// It is not a known request: the start is kept, as-is.
     #[default]
     Plain,
-    /// Venía comprimido y no se descomprime: podría ocupar mil veces más.
+    /// It came compressed and is not decompressed: it could be a thousand times larger.
     Compressed,
 }
 
@@ -102,7 +102,7 @@ pub enum Key {
 pub struct Message {
     pub role: String,
     pub text: String,
-    /// Mensajes que había justo antes y no se han guardado, por falta de sitio.
+    /// Messages that were just before and were not stored, for lack of room.
     pub omitted: usize,
 }
 
@@ -117,16 +117,16 @@ pub struct Prompt {
     pub user_agent: String,
     pub key: Key,
     pub format: Format,
-    /// Lo leído. Si está cortado, el bot mandaba más, o tardó demasiado o se fue.
+    /// What was read. If truncated, the bot was sending more, or took too long or left.
     pub bytes: usize,
     pub truncated: bool,
     pub model: String,
     pub stream: Option<bool>,
     pub max_tokens: Option<u64>,
     pub tools: Vec<String>,
-    /// Los que traía, aunque no se hayan guardado todos.
+    /// The ones it carried, even if not all were stored.
     pub n_messages: usize,
-    /// Algún mensaje se ha quedado sin su parte central, o fuera.
+    /// Some message lost its middle part, or was left out.
     pub trimmed: bool,
     pub messages: Vec<Message>,
 }
@@ -136,9 +136,9 @@ pub struct Prompts {
     days: u32,
     secret: Secret,
     slots: Arc<Semaphore>,
-    /// Cuándo empezó el minuto en curso y cuántos lleva.
+    /// When the current minute started and how many it has had.
     minute: Mutex<Option<(Instant, u32)>>,
-    /// También sirve de turno: se interpreta y se escribe de uno en uno.
+    /// It also serves as a turn: parsing and writing happen one at a time.
     log: Mutex<Inner>,
 }
 
@@ -147,7 +147,7 @@ struct Inner {
     lines: usize,
 }
 
-/// El principio de un cuerpo, a la espera de saber si la petición acaba en un cebo. Si no, se tira.
+/// The start of a body, waiting to learn whether the request ends in a decoy. If not, it is dropped.
 pub struct Capture {
     prompts: Arc<Prompts>,
     body: Bytes,
@@ -157,7 +157,7 @@ pub struct Capture {
 }
 
 impl Prompts {
-    /// `dias`: los de los datos personales. Con 0 no se captura nada.
+    /// `days`: the personal-data days. With 0 nothing is captured.
     pub fn new(mut cfg: Config, days: u32, secret: Secret) -> Self {
         if cfg.prompts && days == 0 {
             eprintln!("prompt capture: off, because with 0 days no personal data is stored.");
@@ -185,7 +185,7 @@ impl Prompts {
         self.cfg.prompts
     }
 
-    /// Lee el principio del cuerpo y devuelve la petición como estaba: a la web, si se le pregunta, le llega entero.
+    /// Reads the start of the body and returns the request as it was: the site, if asked, still receives it whole.
     pub async fn read(self: &Arc<Self>, req: Request) -> (Request, Option<Capture>) {
         if !self.active() || req.method() != Method::POST || req.body().is_end_stream() {
             return (req, None);
@@ -196,7 +196,7 @@ impl Prompts {
         let is_compressed = is_compressed(req.headers());
         let (parts, body) = req.into_parts();
         let mut rest = body.into_data_stream();
-        // Se copia a un único bloque: guardar los trozos según llegan ocuparía mucho más si son minúsculos.
+        // It is copied into a single block: keeping the chunks as they arrive would take much more if they are tiny.
         let (mut read_buf, mut extra) = (Vec::new(), None);
         let max = self.cfg.max_read_bytes;
         let reading = async {
@@ -235,7 +235,7 @@ impl Prompts {
         let Some(f) = log.file.as_mut() else { return Ok(()) };
         f.write_all((serde_json::to_string(p)? + "\n").as_bytes())?;
         log.lines += 1;
-        // Con un margen, para no reescribir a cada poco.
+        // With a margin, to avoid rewriting too often.
         let max = self.cfg.max_prompts;
         if log.lines > max + max / 10 {
             let excess = log.lines - max;
@@ -244,7 +244,7 @@ impl Prompts {
         Ok(())
     }
 
-    /// Con el log cogido: deja solo las líneas que diga `queda`.
+    /// With the log held: keeps only the lines `remaining` says to keep.
     fn rewrite(&self, log: &mut Inner, remaining: impl Fn(usize, &str) -> bool) -> std::io::Result<()> {
         let text = String::from_utf8_lossy(&std::fs::read(&self.cfg.file)?).into_owned();
         let lines: Vec<&str> = text.lines().enumerate().filter(|(i, l)| remaining(*i, l)).map(|(_, l)| l).collect();
@@ -270,7 +270,7 @@ impl Prompts {
         DateTime::parse_from_rfc3339(&p.time).is_ok_and(|h| h > ratelimit)
     }
 
-    /// Borra los caducados, también si la captura se ha apagado después.
+    /// Erases the expired ones, also if capture was turned off afterwards.
     fn clean(&self) -> std::io::Result<()> {
         if !std::path::Path::new(&self.cfg.file).exists() {
             return Ok(());
@@ -284,14 +284,14 @@ impl Prompts {
             let p = self.clone();
             match tokio::task::spawn_blocking(move || p.clean()).await {
                 Ok(Ok(())) => {}
-                Ok(Err(e)) => eprintln!("retención de prompts: {e}"),
-                Err(e) => eprintln!("retención de prompts: {e}"),
+                Ok(Err(e)) => eprintln!("prompt retention: {e}"),
+                Err(e) => eprintln!("prompt retention: {e}"),
             }
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     }
 
-    /// Los guardados, del más viejo al más nuevo.
+    /// The stored ones, oldest to newest.
     pub fn all(&self) -> Vec<Prompt> {
         let text = std::fs::read(&self.cfg.file).unwrap_or_default();
         let lines = text.split(|b| *b == b'\n');
@@ -300,14 +300,14 @@ impl Prompts {
 }
 
 impl Capture {
-    /// La petición ha acabado en un cebo: se guarda en segundo plano y el evento queda enlazado.
+    /// The request ended in a decoy: it is stored in the background and the event is left linked to it.
     pub fn save(self, event: &mut Event) {
         if !self.prompts.fits_this_minute(Instant::now()) {
             return;
         }
         event.prompt = Some(format!("{:016x}", rand::random::<u64>()));
         let e = event.clone();
-        // Con `self` va la plaza: hasta que no se escribe, sigue contando.
+        // The slot goes with `self`: until it is written, it keeps counting.
         tokio::task::spawn_blocking(move || {
             let mut log = self.prompts.log.take();
             let p = self.parse(&e);
@@ -373,7 +373,7 @@ fn is_compressed(headers: &HeaderMap) -> bool {
     headers.get(header::CONTENT_ENCODING).is_some_and(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"))
 }
 
-/// (role, texto) de cada mensaje, en orden. Entiende OpenAI (chat, completions y responses) y Anthropic.
+/// (role, text) of each message, in order. Understands OpenAI (chat, completions and responses) and Anthropic.
 fn messages(v: &Value) -> Vec<(String, String)> {
     let mut m = Vec::new();
     for k in ["system", "instructions"] {
@@ -412,7 +412,7 @@ fn text(v: &Value) -> String {
     }
 }
 
-/// Una pieza de un mensaje. De lo que no es texto, solo queda qué era.
+/// A piece of a message. Of what is not text, only what it was remains.
 fn piece(v: &Value) -> String {
     let kind = v["type"].as_str().unwrap_or_default();
     let funcion = if v["function"].is_object() { &v["function"] } else { v };
@@ -432,10 +432,10 @@ fn piece(v: &Value) -> String {
     }
 }
 
-/// Reparte el sitio: primero el que abre (suele ser el de sistema) y el último del usuario; luego, los más
-/// recientes. A lo que no cabe entero se le quita el centro.
+/// Splits the room: first the opener (usually the system one) and the user's last; then the most
+/// recent. Whatever does not fit whole has its middle removed.
 fn split_messages(m: Vec<(String, String)>, max: usize) -> (Vec<Message>, bool) {
-    /// Lo que ocupa cada uno en el fichero además del texto, con el role.
+    /// What each one takes in the file besides the text, with the role.
     const FIXED: usize = 80;
     let n = m.len();
     let last = m.iter().rposition(|(role, _)| role == "user").unwrap_or(n - 1);
@@ -446,7 +446,7 @@ fn split_messages(m: Vec<(String, String)>, max: usize) -> (Vec<Message>, bool) 
         if chosen[i].is_some() {
             continue;
         }
-        // El primero no puede dejar sin sitio al último.
+        // The first one cannot leave the last one without room.
         let cap = if is_set == 0 && last != 0 { remaining / 2 } else { remaining };
         if cap < FIXED + 200 && json_len(&m[i].1) + FIXED > cap {
             trimmed = true;
@@ -468,7 +468,7 @@ fn split_messages(m: Vec<(String, String)>, max: usize) -> (Vec<Message>, bool) 
     (out, trimmed || omitted > 0)
 }
 
-/// `None`: cabe entero.
+/// `None`: it fits whole.
 fn drop_middle(s: &str, max: usize) -> Option<String> {
     const GAP: &str = "\n[…]\n";
     if json_len(s) <= max {
@@ -494,7 +494,7 @@ fn head(s: &str, max: usize) -> &str {
     &s[..end.map_or(s.len(), |(i, _)| i)]
 }
 
-/// Lo que ocupa escrito en JSON: un carácter de control son seis letras.
+/// How much it takes written as JSON: a control character is six letters.
 fn cost(c: char) -> usize {
     match c {
         '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
@@ -511,7 +511,7 @@ fn clip(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
-/// Pueden ser claves reales de un tercero. Las nuestras se dejan: son la prueba de dónde salieron.
+/// They may be a third party's real keys. Ours are left in place: they are the proof of where they came from.
 fn mask_keys(s: &str, secret: &Secret) -> String {
     static KEYS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
@@ -523,7 +523,7 @@ fn mask_keys(s: &str, secret: &Secret) -> String {
             r"|\b(?:gh[pousr]_|github_pat_|glpat-|npm_|hf_|gsk_|xai-|xox[a-z]-|AIza)[\w-]{16,}",
             r"|(?i:\bbearer\s+)[\w.~+/=-]{16,}",
         ))
-        .expect("expresión nuestra")
+        .expect("our own regex")
     });
     const CANARY: usize = 51;
     KEYS
@@ -541,7 +541,7 @@ fn mask_keys(s: &str, secret: &Secret) -> String {
         .into_owned()
 }
 
-/// El fichero puede llevar cualquier cosa: solo lo lee quien ejecuta el muro.
+/// The file may contain anything: only whoever runs the wall reads it.
 fn options() -> std::fs::OpenOptions {
     let mut o = File::options();
     o.create(true);
@@ -558,7 +558,7 @@ fn create_file(file: &str) -> std::io::Result<File> {
     options().write(true).truncate(true).open(file)
 }
 
-/// Para la lista del panel: lo último que pidió el usuario.
+/// For the panel list: the last thing the user asked for.
 pub fn summary(p: &Prompt) -> Value {
     let last = p.messages.iter().rev().find(|m| m.role == "user").or(p.messages.last());
     let text = last.map_or("", |m| &m.text);
@@ -597,7 +597,7 @@ mod tests {
     }
 
     #[test]
-    fn entiende_los_formatos_de_openai_y_anthropic() {
+    fn understands_the_openai_and_anthropic_formats() {
         let p = parse(
             json!({
                 "model": "gpt-4o", "stream": true, "max_tokens": 512, "temperature": 0,
@@ -623,13 +623,13 @@ mod tests {
         assert!(!p.trimmed && p.n_messages == 4);
 
         let cases = [
-            (json!({ "prompt": "hola" }), vec![("user", "hola")]),
+            (json!({ "prompt": "hi" }), vec![("user", "hi")]),
             (json!({ "prompt": ["a", "b"] }), vec![("user", "a\nb")]),
-            (json!({ "instructions": "sé breve", "input": "hola" }), vec![("system", "sé breve"), ("user", "hola")]),
-            (json!({ "input": [{ "role": "user", "content": [{ "type": "input_text", "text": "hola" }] }] }), vec![("user", "hola")]),
+            (json!({ "instructions": "be brief", "input": "hi" }), vec![("system", "be brief"), ("user", "hi")]),
+            (json!({ "input": [{ "role": "user", "content": [{ "type": "input_text", "text": "hi" }] }] }), vec![("user", "hi")]),
             (json!({ "system": [{ "type": "text", "text": "S" }], "messages": [{ "role": "user", "content": [
-                { "type": "tool_result", "content": "salida" }, { "type": "document", "source": "…" }] }] }),
-             vec![("system", "S"), ("user", "salida\n[file]")]),
+                { "type": "tool_result", "content": "output" }, { "type": "document", "source": "…" }] }] }),
+             vec![("system", "S"), ("user", "output\n[file]")]),
         ];
         for (body, want) in cases {
             assert_eq!(conversation(&parse(body.to_string())), want, "{body}");
@@ -637,34 +637,34 @@ mod tests {
     }
 
     #[test]
-    fn lo_que_no_se_entiende_queda_como_texto() {
-        for odd in ["{\"messages\": [{\"role\": \"us", "hola", "[1,2", "{\"otra\":\"cosa\"}", "[]", "7", "{\"messages\":[]}\u{0}"] {
+    fn what_is_not_understood_stays_as_text() {
+        for odd in ["{\"messages\": [{\"role\": \"us", "hi", "[1,2", "{\"other\":\"thing\"}", "[]", "7", "{\"messages\":[]}\u{0}"] {
             let p = parse(odd);
             assert_eq!((p.format, conversation(&p)), (Format::Plain, vec![("", odd)]), "{odd}");
         }
-        let p = parse(&b"\xff\xfe binario"[..]);
-        assert_eq!(p.messages[0].text, "\u{fffd}\u{fffd} binario");
-        // Tipos cambiados: no es un fallo, es un bot.
-        for odd in [json!({ "messages": "hola" }), json!({ "messages": { "role": 3 } }), json!({ "messages": [3, null, { "role": "user" }] }), json!({ "model": 7, "tools": "x", "prompt": 9 })] {
+        let p = parse(&b"\xff\xfe binary"[..]);
+        assert_eq!(p.messages[0].text, "\u{fffd}\u{fffd} binary");
+        // Swapped types: it is not a bug, it is a bot.
+        for odd in [json!({ "messages": "hi" }), json!({ "messages": { "role": 3 } }), json!({ "messages": [3, null, { "role": "user" }] }), json!({ "model": 7, "tools": "x", "prompt": 9 })] {
             assert_eq!(parse(odd.to_string()).format, Format::Messages, "{odd}");
         }
-        // Muy anidado: serde se planta y queda el texto.
+        // Deeply nested: serde gives up and the text remains.
         assert_eq!(parse("[".repeat(100_000)).format, Format::Plain);
     }
 
     #[test]
-    fn comprimido_no_se_abre() {
+    fn compressed_is_not_opened() {
         let enc = |v: &'static str| is_compressed(&[(header::CONTENT_ENCODING, v.parse().unwrap())].into_iter().collect());
         assert!(enc("gzip") && enc("br") && enc("identity, gzip") && !enc("identity") && !is_compressed(&HeaderMap::new()));
     }
 
     #[test]
-    fn nunca_se_guarda_mas_del_tope() {
+    fn never_stores_more_than_the_cap() {
         let max = Config::default().max_stored_bytes;
         let agent = |filler: &str, n: usize| {
-            let mut m = vec![json!({ "role": "system", "content": format!("INICIO{}FIN", filler.repeat(25000)) })];
-            m.extend((0..n).map(|i| json!({ "role": "tool", "content": format!("paso {i} {}", filler.repeat(40)) })));
-            m.push(json!({ "role": "user", "content": "la última pregunta" }));
+            let mut m = vec![json!({ "role": "system", "content": format!("START{}END", filler.repeat(25000)) })];
+            m.extend((0..n).map(|i| json!({ "role": "tool", "content": format!("step {i} {}", filler.repeat(40)) })));
+            m.push(json!({ "role": "user", "content": "the last question" }));
             m.push(json!({ "role": "assistant", "content": "" }));
             json!({ "model": "m".repeat(5000), "tools": vec![json!({ "name": "\u{1}".repeat(500) }); 3000], "messages": m }).to_string()
         };
@@ -683,16 +683,16 @@ mod tests {
             assert!(p.trimmed, "{c:.60}");
         }
         let p = parse(agent("abcd", 200));
-        assert!(p.messages[0].text.starts_with("INICIO") && p.messages[0].text.ends_with("FIN"));
+        assert!(p.messages[0].text.starts_with("START") && p.messages[0].text.ends_with("END"));
         assert!(p.messages[0].text.contains("\n[…]\n"));
-        assert!(p.messages.iter().any(|m| m.text == "la última pregunta"));
+        assert!(p.messages.iter().any(|m| m.text == "the last question"));
         assert_eq!(p.n_messages, 203);
         let (seen_count, omitted) = (p.messages.len(), p.messages.iter().map(|m| m.omitted).sum::<usize>());
         assert_eq!(seen_count + omitted, 203);
     }
 
     #[test]
-    fn las_claves_de_otros_se_tapan_y_las_nuestras_no() {
+    fn others_keys_are_masked_and_ours_are_not() {
         let s = Secret::test_key(SECRET);
         let canary = s.new_canary();
         let keep = format!("usa {canary} y mira sk-learn o sk-corta, Bearer de noticias");
@@ -705,11 +705,11 @@ mod tests {
             "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2VjcmV0bw", "Bearer 0123456789abcdefDEOTRO==",
             "-----BEGIN RSA PRIVATE KEY-----\nMIIEDEOTRO\n-----END RSA PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\\nMIIEDEOTRO",
         ] {
-            let t = mask_keys(&format!("antes {key} después"), &s);
+            let t = mask_keys(&format!("before {key} after"), &s);
             assert!(!t.contains("DEOTRO") && !t.contains("OSFODNN") && !t.contains("eyJzdWI"), "{t}");
-            assert!(t.starts_with("antes "), "{t}");
+            assert!(t.starts_with("before "), "{t}");
         }
-        // Se tapan antes de recortar: un corte por medio no deja media clave a la vista.
+        // They are masked before trimming: a cut through the middle leaves no half-key in view.
         let p = parse(json!({ "prompt": format!("{} sk-DEOTRO1234567890 {}", "x".repeat(8180), "y".repeat(90_000)) }).to_string());
         assert!(!p.messages[0].text.contains("DEOTRO"));
     }
@@ -733,15 +733,15 @@ mod tests {
         for (days, n) in [(20, 0), (14, 1), (13, 2), (0, 3)] {
             p.write(&mut p.log.take(), &stored(days, n)).unwrap();
         }
-        assert_eq!(ids(&p), ["2", "3"], "ni se enseñan aunque aún no se hayan borrado");
+        assert_eq!(ids(&p), ["2", "3"], "they are not shown even if not yet erased");
         p.clean().unwrap();
         let text = std::fs::read_to_string(&p.cfg.file).unwrap();
         assert!(!text.contains("texto 0") && !text.contains("texto 1") && text.contains("texto 2"), "{text}");
-        // Se sigue escribiendo en el fichero nuevo.
+        // Writing continues in the new file.
         p.write(&mut p.log.take(), &stored(0, 4)).unwrap();
         assert_eq!(ids(&p), ["2", "3", "4"]);
 
-        // Apagada después, lo que quedó también caduca.
+        // Turned off afterwards, what remained also expires.
         std::fs::write(&p.cfg.file, serde_json::to_string(&stored(20, 9)).unwrap() + "\n").unwrap();
         let cfg = Config { file: p.cfg.file.clone(), ..Default::default() };
         Prompts::new(cfg, 14, Secret::test_key(SECRET)).clean().unwrap();
@@ -749,7 +749,7 @@ mod tests {
     }
 
     #[test]
-    fn se_conservan_los_ultimos() {
+    fn the_latest_are_kept() {
         let p = prompts(Config { prompts: true, max_prompts: 20, ..Default::default() }, 14);
         for n in 0..50 {
             p.write(&mut p.log.take(), &stored(0, n)).unwrap();
@@ -760,7 +760,7 @@ mod tests {
     }
 
     #[test]
-    fn apagada_no_crea_nada_y_con_cero_dias_tampoco() {
+    fn off_creates_nothing_and_with_zero_days_neither() {
         for p in [prompts(Config::default(), 14), prompts(Config { prompts: true, ..Default::default() }, 0)] {
             assert!(!p.active() && !std::path::Path::new(&p.cfg.file).exists());
             p.clean().unwrap();
@@ -769,7 +769,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn el_fichero_solo_lo_lee_su_dueno() {
+    fn the_file_is_read_only_by_its_owner() {
         use std::os::unix::fs::PermissionsExt;
         let p = active_prompts();
         let perms = || std::fs::metadata(&p.cfg.file).unwrap().permissions().mode() & 0o777;
@@ -780,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn los_topes_tienen_tope() {
+    fn the_caps_have_a_cap() {
         let v = |t: &str| toml::from_str::<Config>(t).unwrap().validate().is_ok();
         assert!(v("") && v("max_read_bytes = 1048576") && v("max_stored_bytes = 131072"));
         for bad in ["max_read_bytes = 1048577", "max_read_bytes = 0", "max_read_bytes = 131072\nmax_stored_bytes = 131073", "max_prompts = 0", "max_prompts = 5000"] {
@@ -789,7 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn tope_por_minuto() {
+    fn per_minute_cap() {
         let (p, t) = (active_prompts(), Instant::now());
         assert_eq!((0..100).filter(|_| p.fits_this_minute(t)).count(), 20);
         assert!(p.fits_this_minute(t + MINUTE));

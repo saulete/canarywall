@@ -1,9 +1,9 @@
-//! Quién es el visitante cuando hay proxies delante.
+//! Who the visitor is when there are proxies in front.
 //!
-//! Una cabecera como CF-Connecting-IP la puede escribir cualquiera que llegue al muro sin pasar
-//! por Cloudflare. Mirar si la conexión viene de una IP de Cloudflare no basta: con una plataforma
-//! en medio la conexión es siempre la de la plataforma, y esas IP las comparten todos sus clientes.
-//! Por eso se exige una cabecera secreta que solo añade Cloudflare.
+//! A header like CF-Connecting-IP can be written by anyone who reaches the wall without going
+//! through Cloudflare. Checking whether the connection comes from a Cloudflare IP is not enough: with a platform
+//! in between, the connection is always the platform's, and those IPs are shared by all its customers.
+//! That is why a secret header, added only by Cloudflare, is required.
 use std::net::IpAddr;
 
 use axum::http::HeaderMap;
@@ -24,13 +24,13 @@ pub enum Source {
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Se usa la primera que traiga una IP válida; si ninguna, la conexión.
+    /// The first one carrying a valid IP is used; if none, the connection.
     pub sources: Option<Vec<Source>>,
-    /// Proxies de confianza que añaden una entrada a X-Forwarded-For.
+    /// Trusted proxies that each add an entry to X-Forwarded-For.
     pub xff_hops: usize,
-    /// Cabecera con la que el proxy de delante demuestra que es él.
+    /// Header the proxy in front uses to prove it is really itself.
     pub secret_header: String,
-    /// Su valor. Mejor por CANARYWALL_ORIGIN_SECRET.
+    /// Its value. Better via CANARYWALL_ORIGIN_SECRET.
     #[serde(serialize_with = "crate::settings::is_set")]
     pub secret: Option<String>,
 }
@@ -51,11 +51,11 @@ pub struct Origin {
     pub ip: IpAddr,
     pub source: Source,
     pub connection: IpAddr,
-    /// La petición trae la cabecera secreta: viene del proxy de delante.
+    /// The request carries the secret header: it comes from the proxy in front.
     pub verified: bool,
-    /// Parece la IP de un proxy y no la del visitante: no sirve para limitar.
+    /// It looks like a proxy's IP, not the visitor's: no good for rate limiting.
     pub dubious: bool,
-    /// Valen sus cabeceras X-Forwarded-*. Con secreto configurado, solo las de quien lo trae.
+    /// Its X-Forwarded-* headers count. With a secret configured, only those of whoever carries it.
     pub reliable: bool,
 }
 
@@ -83,7 +83,7 @@ impl Config {
 
     pub fn resolve(&self, headers: &HeaderMap, connection: IpAddr) -> Origin {
         let verified = self.verifies(headers);
-        // Con secreto, quien no lo trae no viene por el proxy: ninguna de sus cabeceras vale.
+        // With a secret, whoever does not carry it does not come via the proxy: none of its headers count.
         let reliable = verified || self.secret.is_none();
         let found = self.list().iter().find_map(|&f| {
             let ip = match f {
@@ -96,7 +96,7 @@ impl Config {
             Some((ip.to_canonical(), f))
         });
         let (ip, source) = found.unwrap_or((connection, Source::Connection));
-        // Quien pone solo "conexion" dice que no hay proxy delante: se le cree.
+        // Whoever sets only "connection" says there is no proxy in front: they are believed.
         let direct = self.list() == [Source::Connection];
         let forwarded = ["cf-connecting-ip", "x-real-ip", "x-forwarded-for", "forwarded", "via"]
             .iter()
@@ -116,8 +116,8 @@ impl Config {
         const_eq(v.as_bytes(), secret.as_bytes())
     }
 
-    /// Cuenta desde la derecha: lo de la izquierda lo pudo escribir el visitante.
-    /// Con menos entradas que saltos, la petición no vino por el camino esperado.
+    /// Counts from the right: what is on the left could have been written by the visitor.
+    /// With fewer entries than hops, the request did not arrive by the expected path.
     fn hop(&self, headers: &HeaderMap) -> Option<IpAddr> {
         let xff = join(headers, "x-forwarded-for")?;
         let entries: Vec<&str> = xff.split(',').map(str::trim).collect();
@@ -135,7 +135,7 @@ fn is_internal(ip: IpAddr) -> bool {
     }
 }
 
-/// Una cabecera repetida es sospechosa: no se usa.
+/// A repeated header is suspicious: it is not used.
 fn single(headers: &HeaderMap, name: &str) -> Option<IpAddr> {
     let mut every = headers.get_all(name).iter();
     let v = every.next()?;
@@ -145,7 +145,7 @@ fn single(headers: &HeaderMap, name: &str) -> Option<IpAddr> {
     v.to_str().ok()?.trim().parse().ok()
 }
 
-/// Todas las líneas de una cabecera, en orden y separadas por comas.
+/// All the lines of a header, in order and comma-separated.
 pub fn join(headers: &HeaderMap, name: &str) -> Option<String> {
     let v: Vec<_> = headers
         .get_all(name)
@@ -191,14 +191,14 @@ mod tests {
     }
 
     #[test]
-    fn cf_vale_con_el_secreto() {
+    fn cf_counts_with_the_secret() {
         let o = [("cf-connecting-ip", "203.0.113.7"), ("x-origin-auth", SECRET)];
         assert_eq!(ip(&cloudflare(), &o), ("203.0.113.7".into(), Source::CfConnectingIp));
         assert!(cloudflare().resolve(&headers(&o), EDGE.parse().unwrap()).verified);
     }
 
     #[test]
-    fn sin_el_secreto_no_vale_ninguna_cabecera() {
+    fn without_the_secret_no_header_counts() {
         let fake = [
             ("cf-connecting-ip", "6.6.6.6"),
             ("x-real-ip", "6.6.6.6"),
@@ -213,20 +213,20 @@ mod tests {
     }
 
     #[test]
-    fn el_secreto_repetido_no_vale() {
+    fn a_repeated_secret_does_not_count() {
         let o = [("cf-connecting-ip", "6.6.6.6"), ("x-origin-auth", "x"), ("x-origin-auth", SECRET)];
         assert_eq!(ip(&cloudflare(), &o).1, Source::Connection);
     }
 
     #[test]
-    fn cf_sin_secreto_configurado_nunca_vale() {
+    fn cf_without_a_configured_secret_never_counts() {
         let c = config(&[Source::CfConnectingIp], 1, None);
         let o = [("cf-connecting-ip", "6.6.6.6"), ("x-origin-auth", "")];
         assert_eq!(ip(&c, &o), (EDGE.into(), Source::Connection));
     }
 
     #[test]
-    fn cf_repetida_o_invalida_cae_a_la_siguiente() {
+    fn cf_repeated_or_invalid_falls_through_to_the_next() {
         let base = [("x-origin-auth", SECRET), ("x-forwarded-for", "203.0.113.7, 172.67.0.9")];
         for extra in [
             vec![("cf-connecting-ip", "<script>")],
@@ -238,27 +238,27 @@ mod tests {
     }
 
     #[test]
-    fn xff_se_cuenta_desde_la_derecha() {
+    fn xff_is_counted_from_the_right() {
         let f = |hops, xff| ip(&config(&[Source::XForwardedFor], hops, None), &[("x-forwarded-for", xff)]);
         assert_eq!(f(1, "6.6.6.6, 203.0.113.7").0, "203.0.113.7");
         assert_eq!(f(2, "6.6.6.6, 203.0.113.7, 10.0.0.1").0, "203.0.113.7");
         assert_eq!(f(1, "2001:db8::1").0, "2001:db8::1");
         assert_eq!(f(1, "::ffff:203.0.113.7").0, "203.0.113.7");
-        // Menos entradas que saltos, vacías o basura: la conexión.
+        // Fewer entries than hops, empty or garbage: the connection.
         for (hops, xff) in [(2, "6.6.6.6"), (1, ""), (1, "a, b"), (1, "203.0.113.7,"), (1, "1.2.3.4:80")] {
             assert_eq!(f(hops, xff), (EDGE.into(), Source::Connection), "{xff}");
         }
     }
 
     #[test]
-    fn xff_en_varias_lineas_es_una_sola_lista() {
+    fn xff_across_several_lines_is_a_single_list() {
         let c = config(&[Source::XForwardedFor], 1, None);
         let o = [("x-forwarded-for", "6.6.6.6"), ("x-forwarded-for", "203.0.113.7")];
         assert_eq!(ip(&c, &o).0, "203.0.113.7");
     }
 
     #[test]
-    fn dudosa_solo_si_parece_un_proxy() {
+    fn dubious_only_if_it_looks_like_a_proxy() {
         let public_ip: IpAddr = "203.0.113.7".parse().unwrap();
         let internal_ip: IpAddr = "172.17.0.1".parse().unwrap();
         let xff = headers(&[("x-forwarded-for", "basura")]);
@@ -267,12 +267,12 @@ mod tests {
         assert!(!defaults.resolve(&nada, public_ip).dubious);
         assert!(defaults.resolve(&xff, public_ip).dubious);
         assert!(defaults.resolve(&nada, internal_ip).dubious);
-        // Quien declara que no hay proxy delante no deja escapar a nadie.
+        // Whoever declares there is no proxy in front lets no one slip away.
         assert!(!config(&[Source::Connection], 1, None).resolve(&xff, internal_ip).dubious);
     }
 
     #[test]
-    fn valida_rechaza_lo_que_no_protege() {
+    fn validate_rejects_what_it_cannot_protect() {
         assert!(config(&[], 0, None).validate().is_err());
         assert!(config(&[], 1, Some("corto")).validate().is_err());
         let mut empty = config(&[], 1, Some("  "));

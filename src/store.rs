@@ -1,4 +1,4 @@
-//! Lo que se recuerda durante un rato, con sitio limitado: al llenarse sale lo más viejo.
+//! What is kept for a while, with limited room: when full, the oldest goes out.
 use std::{
     collections::{HashMap, VecDeque},
     time::{Duration, Instant},
@@ -6,13 +6,13 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-/// Siempre ocupa lo mismo, mida lo que mida lo que mande el visitante.
+/// Always the same size, whatever the visitor sends.
 pub type Fingerprint = [u8; 32];
 
 pub fn fingerprint<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> Fingerprint {
     let mut h = Sha256::new();
     for p in parts {
-        // Con el largo delante, «ab»+«c» no es lo mismo que «a»+«bc».
+        // With the length in front, «ab»+«c» is not the same as «a»+«bc».
         h.update((p.len() as u64).to_be_bytes());
         h.update(p);
     }
@@ -23,7 +23,7 @@ pub struct Store {
     ttl: Duration,
     max: usize,
     when: HashMap<Fingerprint, Instant>,
-    /// Por orden de llegada. Lo que se volvió a apuntar deja aquí una entrada vieja, que se salta al salir.
+    /// In arrival order. A re-recorded entry leaves an old one here, skipped on the way out.
     order: VecDeque<(Instant, Fingerprint)>,
 }
 
@@ -37,7 +37,7 @@ impl Store {
     }
 
     pub fn record(&mut self, h: Fingerprint, now: Instant) {
-        // Lo recién apuntado no se renueva: `orden` crecería con cada visita a una misma ruta.
+        // A fresh record is not renewed: `order` would grow with every visit to the same path.
         if self.when.get(&h).is_some_and(|t| now.saturating_duration_since(*t) < self.ttl / 10) {
             return;
         }
@@ -64,7 +64,7 @@ mod tests {
     }
 
     #[test]
-    fn al_llenarse_sale_lo_mas_viejo_y_no_todo() {
+    fn when_full_the_oldest_goes_out_not_everything() {
         let (mut m, t) = (Store::new(Duration::from_secs(100), 3), Instant::now());
         for i in 0..5 {
             m.record(h(i), t + Duration::from_secs(i.into()));
@@ -75,7 +75,7 @@ mod tests {
     }
 
     #[test]
-    fn caduca_y_lo_que_se_usa_se_renueva() {
+    fn expires_and_what_is_used_is_renewed() {
         let (mut m, t) = (Store::new(Duration::from_secs(100), 10), Instant::now());
         let s = |n| t + Duration::from_secs(n);
         m.record(h(1), s(0));
@@ -83,11 +83,11 @@ mod tests {
         m.record(h(1), s(50));
         assert!(m.remembers(&h(1), s(120)) && !m.remembers(&h(2), s(120)));
         m.record(h(3), s(120));
-        assert_eq!(m.when.len(), 2, "lo caducado se suelta");
+        assert_eq!(m.when.len(), 2, "expired entries are released");
     }
 
     #[test]
-    fn una_ruta_muy_visitada_no_ocupa_mas() {
+    fn a_heavily_visited_path_takes_no_more() {
         let (mut m, t) = (Store::new(Duration::from_secs(1000), 10), Instant::now());
         for i in 0..100_000 {
             m.record(h(1), t + Duration::from_millis(i));
@@ -96,7 +96,7 @@ mod tests {
     }
 
     #[test]
-    fn la_huella_distingue_donde_acaba_cada_parte() {
+    fn the_fingerprint_distinguishes_where_each_part_ends() {
         assert_ne!(fingerprint([&b"ab"[..], b"c"]), fingerprint([&b"a"[..], b"bc"]));
     }
 }

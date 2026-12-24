@@ -1,4 +1,4 @@
-//! El muro entero contra una web de juguete, con peticiones de verdad: lo que haría un atacante.
+//! The whole wall against a toy site, with real requests: what an attacker would do.
 use std::{
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -25,72 +25,72 @@ use crate::{
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
 
-/// Lo que ha recibido la web: línea de petición y cabeceras.
+/// What the site received: request line and headers.
 type Received = Arc<Mutex<Vec<String>>>;
 
 struct Bench {
     wall: SocketAddr,
     log: Arc<Log>,
-    recibido: Received,
+    received: Received,
     alerts: Received,
-    /// Los cuerpos que ha recibido.
+    /// The bodies it received.
     bodies: Received,
     prompts: Arc<Prompts>,
     panel: SocketAddr,
 }
 
-/// /informe.bak existe, pero da 404 con ?falta o si se le habla como a otro sitio.
-async fn web(State((recibido, alerts, bodies)): State<(Received, Received, Received)>, req: Request) -> (StatusCode, String) {
+/// /report.bak exists, but gives 404 with ?missing or if addressed as another site.
+async fn web(State((received, alerts, bodies)): State<(Received, Received, Received)>, req: Request) -> (StatusCode, String) {
     let headers = req.headers();
-    let other_site = headers.get("x-forwarded-host").is_some_and(|h| h == "malo.example") || headers.contains_key("x-original-url");
-    let force_431 = headers.contains_key("x-forzar-431");
+    let other_site = headers.get("x-forwarded-host").is_some_and(|h| h == "bad.example") || headers.contains_key("x-original-url");
+    let force_431 = headers.contains_key("x-force-431");
     let path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or_default().to_string();
     let lines: String = headers.iter().map(|(n, v)| format!("{n}: {}\n", String::from_utf8_lossy(v.as_bytes()))).collect();
-    recibido.take().push(format!("{} {}\n{lines}", req.method(), req.uri()));
+    received.take().push(format!("{} {}\n{lines}", req.method(), req.uri()));
     let body: Bytes = axum::body::to_bytes(req.into_body(), usize::MAX).await.unwrap_or_default();
     let text = String::from_utf8_lossy(&body).into_owned();
     bodies.take().push(text.clone());
-    // Un 4xx sobre la *petición* (cabeceras/cookie enormes, p. ej.), no sobre la ruta.
+    // A 4xx about the *request* (huge headers/cookie, say), not about the path.
     if force_431 {
-        return (StatusCode::from_u16(431).unwrap(), "cabeceras enormes".into());
+        return (StatusCode::from_u16(431).unwrap(), "huge headers".into());
     }
     match path.as_str() {
         "/webhook" => {
             alerts.take().push(text);
             (StatusCode::OK, String::new())
         }
-        "/informe.bak" if query != "falta" && !other_site && text != "falta" => (StatusCode::OK, "REAL".into()),
-        "/llm/real" if query != "falta" => (StatusCode::OK, "REAL".into()),
-        "/lenta" => {
+        "/report.bak" if query != "missing" && !other_site && text != "missing" => (StatusCode::OK, "REAL".into()),
+        "/llm/real" if query != "missing" => (StatusCode::OK, "REAL".into()),
+        "/slow" => {
             tokio::time::sleep(Duration::from_millis(400)).await;
-            (StatusCode::OK, "acabada".into())
+            (StatusCode::OK, "done".into())
         }
-        "/enorme" => (StatusCode::OK, "x".repeat(50_000_000)),
-        "/" => (StatusCode::OK, "portada".into()),
-        _ => (StatusCode::NOT_FOUND, "no hay nada".into()),
+        "/huge" => (StatusCode::OK, "x".repeat(50_000_000)),
+        "/" => (StatusCode::OK, "home".into()),
+        _ => (StatusCode::NOT_FOUND, "nothing here".into()),
     }
 }
 
 async fn bench(toml: &str) -> Bench {
-    let (recibido, alerts, bodies) = (Received::default(), Received::default(), Received::default());
+    let (received, alerts, bodies) = (Received::default(), Received::default(), Received::default());
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let upstream = l.local_addr().unwrap();
-    let paths = Router::new().fallback(web).with_state((recibido.clone(), alerts.clone(), bodies.clone()));
+    let paths = Router::new().fallback(web).with_state((received.clone(), alerts.clone(), bodies.clone()));
     tokio::spawn(async move { axum::serve(l, paths).await });
 
-    let dir = std::env::temp_dir().join(format!("canarywall-prueba-{:x}", rand::random::<u128>()));
+    let dir = std::env::temp_dir().join(format!("canarywall-test-{:x}", rand::random::<u128>()));
     std::fs::create_dir_all(&dir).unwrap();
     let f = |n: &str| dir.join(n).to_str().unwrap().to_string();
     let toml = toml.replace("[capture]", &format!("[capture]\nfile = \"{}\"", f("prompts.jsonl")));
     let text = format!(
         "upstream = \"http://{upstream}\"\nsecret = \"{}\"\n{toml}\n[log]\nfile = \"{}\"\n[tarpit]\nmax_connections = 0\n",
         f("secret"),
-        f("eventos.jsonl")
+        f("events.jsonl")
     );
-    std::fs::write(f("muro.toml"), text).unwrap();
+    std::fs::write(f("canarywall.toml"), text).unwrap();
     let (mut cfg, de) = crate::config(|v| match v {
-        "CANARYWALL_CONFIG" => Some(f("muro.toml")),
+        "CANARYWALL_CONFIG" => Some(f("canarywall.toml")),
         "CANARYWALL_ALERT_WEBHOOK" => Some(format!("http://{upstream}/webhook")),
         _ => None,
     })
@@ -104,11 +104,11 @@ async fn bench(toml: &str) -> Bench {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dir = l.local_addr().unwrap();
     tokio::spawn(async move { server::serve(l, crate::public_router(wall), &own, std::future::pending()).await });
-    Bench { wall: dir, log, recibido, alerts, bodies, prompts, panel }
+    Bench { wall: dir, log, received, alerts, bodies, prompts, panel }
 }
 
 impl Bench {
-    /// Una petición como la mandaría un bot. Devuelve toda la respuesta.
+    /// A request as a bot would send it. Returns the whole response.
     async fn request(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> String {
         request_to(self.wall, method, path, headers, body).await
     }
@@ -117,9 +117,9 @@ impl Bench {
         self.request("GET", path, headers, "").await
     }
 
-    /// Cuántas veces se le ha preguntado a la web por esto.
+    /// How many times the site has been asked for this.
     fn asked(&self, line: &str) -> usize {
-        self.recibido.take().iter().filter(|r| r.lines().next() == Some(line)).count()
+        self.received.take().iter().filter(|r| r.lines().next() == Some(line)).count()
     }
 }
 
@@ -138,17 +138,17 @@ async fn request_to(a: SocketAddr, method: &str, path: &str, headers: &[(&str, &
     let (mut read, mut write) = s.split();
     let mut r = Vec::new();
     let request = format!("{p}\r\n{body}");
-    // El muro puede contestar y colgar sin leerlo todo.
+    // The wall may answer and hang up without reading it all.
     let _ = tokio::join!(write.write_all(request.as_bytes()), read.read_to_end(&mut r));
     String::from_utf8_lossy(&r).into_owned()
 }
 
-// ---- A1: avisos en avalancha
+// ---- A1: alert floods
 
 #[tokio::test(flavor = "multi_thread")]
-async fn una_avalancha_de_canarios_no_dispara_una_avalancha_de_avisos() {
+async fn a_flood_of_canaries_does_not_trigger_a_flood_of_alerts() {
     let b = bench("").await;
-    let xff = ("X-Forwarded-For", "x"); // «dudosa»: ni límite ni clave estable
+    let xff = ("X-Forwarded-For", "x"); // «dubious»: no rate limit, no stable key
     let mut keys = Vec::new();
     for _ in 0..200 {
         let r = b.fetch("/.env", &[xff]).await;
@@ -156,67 +156,67 @@ async fn una_avalancha_de_canarios_no_dispara_una_avalancha_de_avisos() {
     }
     for c in &keys {
         let r = b.fetch("/v1/models", &[xff, ("X-Api-Key", c)]).await;
-        assert!(r.starts_with("HTTP/1.1 200"), "el atacante no nota nada: {r}");
+        assert!(r.starts_with("HTTP/1.1 200"), "the attacker notices nothing: {r}");
     }
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let alerts = b.alerts.take().clone();
-    assert!(alerts.len() <= 31, "{} avisos", alerts.len());
+    assert!(alerts.len() <= 31, "{} alerts", alerts.len());
     let with_leak = alerts.iter().filter(|a| a.contains("leaked in /.env")).count();
-    assert_eq!(with_leak, 30, "los que salen, salen completos");
-    assert_eq!(alerts.iter().filter(|a| a.contains("stay silent")).count(), 1, "se avisa una vez de que hay más");
-    // Los callados no se pierden: están en el registro.
+    assert_eq!(with_leak, 30, "the ones that go out go out complete");
+    assert_eq!(alerts.iter().filter(|a| a.contains("stay silent")).count(), 1, "it alerts once that there are more");
+    // The silenced ones are not lost: they are in the log.
     assert_eq!(b.log.events().iter().filter(|e| e.canary_used).count(), 200);
 }
 
-// ---- M1: claves gigantes en memoria
+// ---- M1: giant keys in memory
 
 #[tokio::test]
-async fn un_metodo_inventado_no_llena_el_registro() {
+async fn a_made_up_method_does_not_fill_the_log() {
     let b = bench("").await;
     b.request(&"M".repeat(20_000), "/.env", &[], "").await;
     let ev = b.log.events();
     assert_eq!(ev.len(), 1);
-    assert!(ev[0].method.len() <= 512, "{} letras", ev[0].method.len());
+    assert!(ev[0].method.len() <= 512, "{} letters", ev[0].method.len());
 }
 
-// ---- M2: un 404 provocado no pone un cebo en una página real
+// ---- M2: a forced 404 does not put a decoy on a real page
 
 #[tokio::test]
-async fn un_404_provocado_no_tapa_la_pagina_real() {
+async fn a_forced_404_does_not_hide_the_real_page() {
     let b = bench("").await;
     let triggers = [
-        ("GET", "/informe.bak?falta", None, ""),
-        ("GET", "/informe.bak", Some(("X-Forwarded-Host", "malo.example")), ""),
-        ("GET", "/informe.bak", Some(("X-Original-Url", "/no-existe")), ""),
-        ("POST", "/informe.bak", None, "falta"),
+        ("GET", "/report.bak?missing", None, ""),
+        ("GET", "/report.bak", Some(("X-Forwarded-Host", "bad.example")), ""),
+        ("GET", "/report.bak", Some(("X-Original-Url", "/no-existe")), ""),
+        ("POST", "/report.bak", None, "missing"),
     ];
     for (method, path, headers, body) in triggers {
         let r = b.request(method, path, headers.as_slice(), body).await;
-        assert!(r.contains("PostgreSQL"), "de entrada da 404 y sale el cebo: {r:.80}");
+        assert!(r.contains("PostgreSQL"), "at first it gives 404 and the decoy shows: {r:.80}");
     }
-    let r = b.request("POST", "/informe.bak", &[], "hola").await;
+    let r = b.request("POST", "/report.bak", &[], "hola").await;
     assert!(r.ends_with("REAL"), "POST: {r:.80}");
-    let r = b.fetch("/informe.bak", &[]).await;
+    let r = b.fetch("/report.bak", &[]).await;
     assert!(r.ends_with("REAL"), "{r:.80}");
 }
 
-// Un 4xx sobre la petición (p. ej. un 431 por cookie enorme) no dice si la ruta existe:
-// no debe marcarla viva ni, por tanto, desarmar su cebo 24 h con una sola petición.
+// A 4xx about the request (e.g. a 431 for a huge cookie) says nothing about whether the path exists:
+// it must not mark it alive nor, therefore, disarm its decoy for 24 h with a single request.
 #[tokio::test]
-async fn un_4xx_de_peticion_no_desarma_el_cebo() {
+async fn a_4xx_about_the_request_does_not_disarm_the_decoy() {
     let b = bench("").await;
-    // Primer contacto con /db.sql, manipulado para que el upstream conteste 431.
-    let r = b.fetch("/db.sql", &[("x-forzar-431", "1")]).await;
-    assert!(!r.contains("PostgreSQL"), "con el 4xx no se sirve cebo esa vez: {r:.80}");
-    // El 431 no ha envenenado la ruta: una petición normal sigue viendo el cebo.
+    // First contact with /db.sql, crafted so the upstream answers 431.
+    let r = b.fetch("/db.sql", &[("x-force-431", "1")]).await;
+    assert!(!r.contains("PostgreSQL"), "with the 4xx no decoy is served that time: {r:.80}");
+    // The 431 has not poisoned the path: a normal request still sees the decoy.
     let r = b.fetch("/db.sql", &[]).await;
-    assert!(r.contains("PostgreSQL"), "un 4xx de petición no debe desarmar el cebo: {r:.80}");
+    assert!(r.contains("PostgreSQL"), "a 4xx about the request must not disarm the decoy: {r:.80}");
 }
 
 #[tokio::test]
-async fn llenar_la_cache_no_borra_que_una_ruta_esta_viva() {
+async fn filling_the_cache_does_not_erase_that_a_path_is_alive() {
     let b = bench("[ratelimit]\nper_minute = 0").await;
-    assert!(b.fetch("/informe.bak", &[]).await.ends_with("REAL"));
+    assert!(b.fetch("/report.bak", &[]).await.ends_with("REAL"));
     let b = Arc::new(b);
     let mut tasks = Vec::new();
     for t in 0..20 {
@@ -233,12 +233,12 @@ async fn llenar_la_cache_no_borra_que_una_ruta_esta_viva() {
     for t in tasks {
         t.await.unwrap();
     }
-    let r = b.fetch("/informe.bak?falta", &[]).await;
-    assert!(r.contains("no hay nada"), "un 404 en una ruta viva pasa sin cebo: {r:.80}");
+    let r = b.fetch("/report.bak?missing", &[]).await;
+    assert!(r.contains("nothing here"), "a 404 on a live path passes with no decoy: {r:.80}");
 }
 
 #[tokio::test]
-async fn un_404_repetido_sigue_saliendo_de_la_cache() {
+async fn a_repeated_404_keeps_coming_from_the_cache() {
     let b = bench("").await;
     for _ in 0..3 {
         assert!(b.fetch("/db.sql", &[]).await.contains("PostgreSQL"));
@@ -246,16 +246,16 @@ async fn un_404_repetido_sigue_saliendo_de_la_cache() {
     assert_eq!(b.asked("GET /db.sql"), 1);
 }
 
-// ---- M3: conexiones que no terminan nunca
+// ---- M3: connections that never end
 
 #[tokio::test]
-async fn una_peticion_a_medias_se_corta() {
+async fn a_half_sent_request_is_cut_off() {
     let b = bench("[server]\nheaders_timeout_seconds = 1").await;
     let mut s = TcpStream::connect(b.wall).await.unwrap();
     s.write_all(b"GET / HTTP/1.1\r\nHost: web.example\r\n").await.unwrap();
     let start = Instant::now();
     let drip = async {
-        // Mandar una cabecera de vez en cuando no alarga el plazo.
+        // Sending a header now and then does not extend the deadline.
         let mut buf = [0; 512];
         loop {
             tokio::select! {
@@ -264,56 +264,56 @@ async fn una_peticion_a_medias_se_corta() {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(4), drip).await.expect("sigue abierta");
+    tokio::time::timeout(Duration::from_secs(4), drip).await.expect("still open");
     assert!(start.elapsed() >= Duration::from_millis(900));
 }
 
 #[tokio::test]
-async fn una_peticion_en_curso_no_se_corta_por_ese_plazo() {
+async fn an_in_flight_request_is_not_cut_off_by_that_deadline() {
     let b = bench("[server]\nheaders_timeout_seconds = 1").await;
     let mut s = TcpStream::connect(b.wall).await.unwrap();
-    // El cuerpo tarda más que el plazo de las cabeceras.
+    // The body takes longer than the headers deadline.
     s.write_all(b"POST / HTTP/1.1\r\nHost: web.example\r\nConnection: close\r\nContent-Length: 4\r\n\r\nab").await.unwrap();
     tokio::time::sleep(Duration::from_millis(1500)).await;
     s.write_all(b"cd").await.unwrap();
     let mut r = String::new();
     s.read_to_string(&mut r).await.unwrap();
-    assert!(r.starts_with("HTTP/1.1 200") && r.ends_with("portada"), "{r}");
+    assert!(r.starts_with("HTTP/1.1 200") && r.ends_with("home"), "{r}");
 }
 
 #[tokio::test]
-async fn por_encima_del_tope_las_conexiones_esperan_su_turno() {
+async fn above_the_cap_connections_wait_their_turn() {
     let b = bench("[server]\nmax_connections = 2").await;
     let occupy = [TcpStream::connect(b.wall).await.unwrap(), TcpStream::connect(b.wall).await.unwrap()];
     tokio::time::sleep(Duration::from_millis(100)).await;
     let wait = b.fetch("/", &[]);
     tokio::pin!(wait);
-    assert!(tokio::time::timeout(Duration::from_millis(500), &mut wait).await.is_err(), "la tercera ha entrado");
+    assert!(tokio::time::timeout(Duration::from_millis(500), &mut wait).await.is_err(), "the third one got in");
     drop(occupy);
-    let r = tokio::time::timeout(Duration::from_secs(3), wait).await.expect("no ha entrado al quedar sitio");
-    assert!(r.ends_with("portada"));
+    let r = tokio::time::timeout(Duration::from_secs(3), wait).await.expect("did not get in when room freed up");
+    assert!(r.ends_with("home"));
 }
 
 #[tokio::test]
-async fn unas_cabeceras_enormes_se_rechazan() {
+async fn huge_headers_are_rejected() {
     let b = bench("").await;
-    let r = b.fetch("/", &[("X-Largo", &"x".repeat(30_000))]).await;
+    let r = b.fetch("/", &[("X-Long", &"x".repeat(30_000))]).await;
     assert!(r.starts_with("HTTP/1.1 200"), "{r:.60}");
     let mut s = TcpStream::connect(b.wall).await.unwrap();
-    let _ = s.write_all(format!("GET / HTTP/1.1\r\nHost: web.example\r\nX-Largo: {}\r\n\r\n", "x".repeat(200_000)).as_bytes()).await;
+    let _ = s.write_all(format!("GET / HTTP/1.1\r\nHost: web.example\r\nX-Long: {}\r\n\r\n", "x".repeat(200_000)).as_bytes()).await;
     let mut r = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(2), s.read_to_end(&mut r)).await;
-    assert!(!r.starts_with(b"HTTP/1.1 200"), "se ha aceptado");
+    assert!(!r.starts_with(b"HTTP/1.1 200"), "it was accepted");
     assert_eq!(b.asked("GET /"), 1);
 }
 
 #[tokio::test]
-async fn al_parar_termina_lo_que_estaba_en_curso() {
+async fn on_shutdown_it_finishes_what_was_in_flight() {
     let b = bench("").await;
-    // Otro servidor con el mismo muro detrás, para poder pararlo.
+    // Another server with the same wall behind it, so it can be stopped.
     let paths = Router::new().fallback(|| async {
         tokio::time::sleep(Duration::from_millis(400)).await;
-        "acabada"
+        "done"
     });
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dir = l.local_addr().unwrap();
@@ -323,65 +323,65 @@ async fn al_parar_termina_lo_que_estaba_en_curso() {
     });
     let other = Bench { wall: dir, ..b };
     let idle_conn = TcpStream::connect(dir).await.unwrap();
-    let in_flight = tokio::spawn(async move { other.fetch("/lenta", &[]).await });
+    let in_flight = tokio::spawn(async move { other.fetch("/slow", &[]).await });
     tokio::time::sleep(Duration::from_millis(150)).await;
     stop.send(()).unwrap();
-    assert!(in_flight.await.unwrap().ends_with("acabada"));
-    let r = tokio::time::timeout(Duration::from_secs(3), end).await.expect("una conexión ociosa no retiene la parada");
+    assert!(in_flight.await.unwrap().ends_with("done"));
+    let r = tokio::time::timeout(Duration::from_secs(3), end).await.expect("an idle connection does not hold up the shutdown");
     r.unwrap();
-    assert!(TcpStream::connect(dir).await.is_err(), "ya no escucha");
+    assert!(TcpStream::connect(dir).await.is_err(), "it no longer listens");
     drop(idle_conn);
 }
 
-// ---- B1: quien no viene por el proxy no elige en qué web cree estar la de detrás
+// ---- B1: whoever does not come via the proxy cannot choose which site the one behind thinks it is
 
 #[tokio::test]
-async fn sin_verificar_no_se_reenvia_un_host_inventado() {
+async fn unverified_a_made_up_host_is_not_forwarded() {
     let b = bench(&format!("[origin]\nsecret = \"{SECRET}\"")).await;
-    let fake = [("X-Forwarded-Host", "malo.example"), ("X-Forwarded-Proto", "gopher")];
-    let latest = |b: &Bench| b.recibido.take().last().unwrap().clone();
+    let fake = [("X-Forwarded-Host", "bad.example"), ("X-Forwarded-Proto", "gopher")];
+    let latest = |b: &Bench| b.received.take().last().unwrap().clone();
 
     b.fetch("/a", &fake).await;
     assert!(latest(&b).contains("x-forwarded-host: web.example\n"), "{}", latest(&b));
     assert!(latest(&b).contains("x-forwarded-proto: http\n"), "{}", latest(&b));
 
-    // El esquema que pone la plataforma se conserva: sin él, una web que redirige a https entraría en bucle.
+    // The scheme the platform sets is kept: without it, a site that redirects to https would loop.
     b.fetch("/b", &[("X-Forwarded-Proto", "https")]).await;
     assert!(latest(&b).contains("x-forwarded-proto: https\n"), "{}", latest(&b));
 
-    let good = [("X-Origin-Auth", SECRET), ("X-Forwarded-Host", "publica.example"), ("X-Forwarded-Proto", "https")];
+    let good = [("X-Origin-Auth", SECRET), ("X-Forwarded-Host", "public.example"), ("X-Forwarded-Proto", "https")];
     b.fetch("/c", &good).await;
-    assert!(latest(&b).contains("x-forwarded-host: publica.example\n"), "{}", latest(&b));
+    assert!(latest(&b).contains("x-forwarded-host: public.example\n"), "{}", latest(&b));
 
-    // El intento queda en el registro tal como llegó.
+    // The attempt stays in the log just as it arrived.
     b.fetch("/.env", &fake).await;
-    assert_eq!(b.log.events()[0].x_forwarded_host.as_deref(), Some("malo.example"));
+    assert_eq!(b.log.events()[0].x_forwarded_host.as_deref(), Some("bad.example"));
 }
 
 #[tokio::test]
-async fn sin_secreto_configurado_se_respeta_al_proxy_de_delante() {
+async fn with_no_secret_configured_the_proxy_in_front_is_trusted() {
     let b = bench("").await;
-    b.fetch("/a", &[("X-Forwarded-Host", "publica.example"), ("X-Forwarded-Proto", "https")]).await;
-    let r = b.recibido.take().last().unwrap().clone();
-    assert!(r.contains("x-forwarded-host: publica.example\n") && r.contains("x-forwarded-proto: https\n"), "{r}");
+    b.fetch("/a", &[("X-Forwarded-Host", "public.example"), ("X-Forwarded-Proto", "https")]).await;
+    let r = b.received.take().last().unwrap().clone();
+    assert!(r.contains("x-forwarded-host: public.example\n") && r.contains("x-forwarded-proto: https\n"), "{r}");
 }
 
-// ---- B4: la query puede llevar datos de alguien
+// ---- B4: the query may carry someone's data
 
 #[tokio::test]
-async fn de_la_query_solo_se_guardan_los_nombres() {
+async fn only_the_query_names_are_stored() {
     let b = bench("").await;
-    b.fetch("/.env?correo=ana@casa.example&token=abc123&suelto&ana@casa.example", &[]).await;
-    assert_eq!(b.log.events()[0].path, "/.env?correo=…&token=…&…&…");
+    b.fetch("/.env?email=sam@home.example&token=abc123&loose&sam@home.example", &[]).await;
+    assert_eq!(b.log.events()[0].path, "/.env?email=…&token=…&…&…");
 }
 
-// ---- Prompts de la pasarela falsa
+// ---- Prompts from the fake gateway
 
 const CAPTURE: &str = "[capture]\nprompts = true";
 const CHAT: &str = "/v1/chat/completions";
 
 impl Bench {
-    /// El prompt del último toque, cuando se haya escrito.
+    /// The prompt of the last hit, once it has been written.
     async fn last_prompt(&self) -> Option<Prompt> {
         let id = self.log.events().pop()?.prompt?;
         for _ in 0..100 {
@@ -390,10 +390,10 @@ impl Bench {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        panic!("el toque dice que hay un prompt y no está");
+        panic!("the hit says there is a prompt and it is not there");
     }
 
-    /// El cuerpo que recibió la web la última vez.
+    /// The body the site received last time.
     fn reached_site(&self) -> String {
         self.bodies.take().last().cloned().unwrap_or_default()
     }
@@ -404,13 +404,13 @@ fn chat(text: &str) -> String {
 }
 
 #[tokio::test]
-async fn el_prompt_queda_enlazado_a_su_toque_con_o_sin_canario() {
+async fn the_prompt_is_linked_to_its_hit_with_or_without_a_canary() {
     let b = bench(CAPTURE).await;
-    let r = b.request("POST", CHAT, &[("User-Agent", "agente/1")], &chat("sin clave")).await;
+    let r = b.request("POST", CHAT, &[("User-Agent", "agent/1")], &chat("no key")).await;
     assert!(r.starts_with("HTTP/1.1 401"), "{r}");
     let p = b.last_prompt().await.unwrap();
-    assert_eq!((p.model.as_str(), p.messages[0].text.as_str(), p.key), ("gpt-4o", "sin clave", Key::None));
-    assert_eq!((p.ip.as_str(), p.path.as_str(), p.user_agent.as_str(), p.truncated), ("127.0.0.1", CHAT, "agente/1", false));
+    assert_eq!((p.model.as_str(), p.messages[0].text.as_str(), p.key), ("gpt-4o", "no key", Key::None));
+    assert_eq!((p.ip.as_str(), p.path.as_str(), p.user_agent.as_str(), p.truncated), ("127.0.0.1", CHAT, "agent/1", false));
 
     b.request("POST", "/llm/v1/chat/completions", &[("Authorization", "Bearer sk-DEOTRO1234567890XYZ")], &chat("foreign")).await;
     let p = b.last_prompt().await.unwrap();
@@ -418,52 +418,52 @@ async fn el_prompt_queda_enlazado_a_su_toque_con_o_sin_canario() {
 
     let env = b.fetch("/.env", &[]).await;
     let canary = env.lines().find_map(|l| l.strip_prefix("LLM_API_KEY=")).unwrap();
-    let r = b.request("POST", CHAT, &[("Authorization", &format!("Bearer {canary}"))], &chat("robada")).await;
+    let r = b.request("POST", CHAT, &[("Authorization", &format!("Bearer {canary}"))], &chat("stolen")).await;
     assert!(r.starts_with("HTTP/1.1 429"), "{r}");
     let p = b.last_prompt().await.unwrap();
-    assert_eq!((p.messages[0].text.as_str(), p.key), ("robada", Key::Canary));
+    assert_eq!((p.messages[0].text.as_str(), p.key), ("stolen", Key::Canary));
 
-    // Los demás cebos no guardan nada de lo enviado.
-    b.request("POST", "/.env", &[], &chat("a otro cebo")).await;
+    // The other decoys store nothing of what was sent.
+    b.request("POST", "/.env", &[], &chat("to another decoy")).await;
     assert!(b.last_prompt().await.is_none());
 }
 
 #[tokio::test]
-async fn la_respuesta_es_la_misma_con_y_sin_captura() {
+async fn the_response_is_the_same_with_and_without_capture() {
     let (con, sin) = (bench(CAPTURE).await, bench("").await);
     let stable = |r: String| {
         let varies = ["date:", "openai-processing-ms:", "x-request-id:"];
         r.lines().filter(|l| !varies.iter().any(|v| l.starts_with(v))).collect::<Vec<_>>().join("\n")
     };
-    for body in [chat("hola"), "{roto".into(), "x".repeat(400_000)] {
+    for body in [chat("hi"), "{broken".into(), "x".repeat(400_000)] {
         let (a, b) = (con.request("POST", CHAT, &[], &body).await, sin.request("POST", CHAT, &[], &body).await);
         assert_eq!(stable(a), stable(b));
     }
-    assert!(sin.last_prompt().await.is_none() && sin.prompts.all().is_empty(), "apagada, no guarda nada");
+    assert!(sin.last_prompt().await.is_none() && sin.prompts.all().is_empty(), "off, it stores nothing");
 }
 
 #[tokio::test]
-async fn una_api_de_verdad_no_se_captura_y_recibe_su_cuerpo_entero() {
+async fn a_real_api_is_not_captured_and_receives_its_whole_body() {
     let b = bench(CAPTURE).await;
-    // Más grande que lo que se lee: tiene que llegar igual.
+    // Larger than what is read: it must arrive unchanged.
     let big = chat(&"ñ".repeat(200_000));
-    for body in [chat("privado"), big.clone()] {
+    for body in [chat("private"), big.clone()] {
         let r = b.request("POST", "/llm/real", &[], &body).await;
         assert!(r.ends_with("REAL"), "{r:.200}");
-        assert!(b.reached_site() == body, "llegan {} bytes de {}", b.reached_site().len(), body.len());
+        assert!(b.reached_site() == body, "{} bytes of {} arrive", b.reached_site().len(), body.len());
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(b.prompts.all().is_empty() && b.log.events().is_empty());
-    // Y si luego da un 404 suyo, tampoco: ya consta que ahí hay algo.
-    assert!(b.request("POST", "/llm/real?falta", &[], &chat("privado")).await.contains("no hay nada"));
+    // And if it later gives a 404 of its own, still not: there is already a record that something is there.
+    assert!(b.request("POST", "/llm/real?missing", &[], &chat("private")).await.contains("nothing here"));
     assert!(b.prompts.all().is_empty());
-    // Donde no hay nada, a la web también le llega entero antes de contestar 404.
+    // Where there is nothing, the site also receives it whole before answering 404.
     b.request("POST", CHAT, &[], &big).await;
     assert!(b.reached_site() == big);
 }
 
 #[tokio::test]
-async fn un_cuerpo_enorme_solo_se_lee_hasta_el_tope() {
+async fn a_huge_body_is_only_read_up_to_the_cap() {
     let b = bench(CAPTURE).await;
     b.request("POST", CHAT, &[], &chat(&"A".repeat(3_000_000))).await;
     let p = b.last_prompt().await.unwrap();
@@ -473,33 +473,33 @@ async fn un_cuerpo_enorme_solo_se_lee_hasta_el_tope() {
 }
 
 #[tokio::test]
-async fn un_cuerpo_lento_o_que_no_acaba_se_guarda_a_medias() {
+async fn a_slow_or_unfinished_body_is_stored_partway() {
     let b = bench(CAPTURE).await;
     let env = b.fetch("/.env", &[]).await;
     let canary = env.lines().find_map(|l| l.strip_prefix("LLM_API_KEY=")).unwrap();
     let headers = format!("POST {CHAT} HTTP/1.1\r\nHost: web.example\r\nConnection: close\r\nX-Api-Key: {canary}\r\nContent-Length: 9000\r\n\r\n");
-    // Se queda a medias: el muro no espera para siempre.
+    // It is left partway: the wall does not wait forever.
     let mut s = TcpStream::connect(b.wall).await.unwrap();
-    s.write_all(format!("{headers}{{\"messages\": \"a medias").as_bytes()).await.unwrap();
+    s.write_all(format!("{headers}{{\"messages\": \"half-done").as_bytes()).await.unwrap();
     let start = Instant::now();
     let mut r = [0; 12];
-    tokio::time::timeout(Duration::from_secs(8), s.read_exact(&mut r)).await.expect("no contesta").unwrap();
+    tokio::time::timeout(Duration::from_secs(8), s.read_exact(&mut r)).await.expect("no answer").unwrap();
     assert_eq!(&r, b"HTTP/1.1 429");
     assert!(start.elapsed() >= Duration::from_secs(4));
     let p = b.last_prompt().await.unwrap();
-    assert!(p.truncated && p.messages[0].text == "{\"messages\": \"a medias", "{p:?}");
+    assert!(p.truncated && p.messages[0].text == "{\"messages\": \"half-done", "{p:?}");
 }
 
 #[tokio::test]
-async fn lo_comprimido_solo_se_anota() {
+async fn compressed_data_is_only_noted() {
     let b = bench(CAPTURE).await;
-    b.request("POST", CHAT, &[("Content-Encoding", "gzip")], "\u{1f}parece gzip").await;
+    b.request("POST", CHAT, &[("Content-Encoding", "gzip")], "\u{1f}looks like gzip").await;
     let p = b.last_prompt().await.unwrap();
-    assert_eq!((p.format, p.messages.len(), p.bytes), (Format::Compressed, 0, 12));
+    assert_eq!((p.format, p.messages.len(), p.bytes), (Format::Compressed, 0, 16));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn una_avalancha_no_echa_a_los_que_habia() {
+async fn a_flood_does_not_push_out_the_ones_already_there() {
     let b = Arc::new(bench(CAPTURE).await);
     let mut tasks = Vec::new();
     for i in 0..200 {
@@ -511,22 +511,22 @@ async fn una_avalancha_no_echa_a_los_que_habia() {
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
     let (p, ev) = (b.prompts.all(), b.log.events());
-    assert_eq!((p.len(), ev.len()), (20, 200), "todos los toques constan; prompts, los del tope");
+    assert_eq!((p.len(), ev.len()), (20, 200), "every hit is recorded; prompts, up to the cap");
     assert_eq!(ev.iter().filter(|e| e.prompt.is_some()).count(), 20);
 }
 
 #[tokio::test]
-async fn el_texto_no_sale_por_el_registro() {
+async fn the_text_does_not_leak_through_the_log() {
     let b = bench(CAPTURE).await;
-    b.request("POST", CHAT, &[], &chat("frase-del-atacante")).await;
+    b.request("POST", CHAT, &[], &chat("attacker-phrase")).await;
     b.last_prompt().await.unwrap();
-    // La línea del registro es la misma que va a stdout y al webhook.
+    // The log line is the same one that goes to stdout and the webhook.
     let event = serde_json::to_string(&b.log.events()).unwrap();
-    assert!(!event.contains("frase-del-atacante"), "{event}");
+    assert!(!event.contains("attacker-phrase"), "{event}");
 }
 
 #[tokio::test]
-async fn el_panel_ensena_los_prompts_como_datos() {
+async fn the_panel_shows_the_prompts_as_data() {
     let b = bench(CAPTURE).await;
     let hostile = "<img src=x onerror=alert(1)></script>\u{202e}\u{0}";
     b.request("POST", CHAT, &[("User-Agent", "<script>1</script>")], &chat(hostile)).await;
@@ -547,5 +547,5 @@ async fn el_panel_ensena_los_prompts_como_datos() {
     assert_eq!(v["messages"][0]["text"], hostile);
     assert_eq!(request("/panel/prompt?id=otro".into(), "127.0.0.1").await.0, 404);
     assert_eq!(request("/panel/prompt".into(), "127.0.0.1").await.0, 404);
-    assert_eq!(request("/panel/prompts".into(), "malo.example").await.0, 403);
+    assert_eq!(request("/panel/prompts".into(), "bad.example").await.0, 403);
 }

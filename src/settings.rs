@@ -1,7 +1,7 @@
-//! La configuración en marcha, contada para el panel. Solo lectura.
+//! The running configuration, reported for the panel. Read-only.
 //!
-//! Sale de la `Config` ya cargada, no de una copia escrita a mano: si alguien añade un ajuste y no lo
-//! cuenta aquí, falla un test. Los secretos no llegan: al serializar, solo queda si están puestos.
+//! It comes from the already-loaded `Config`, not from a hand-written copy: if someone adds a setting and does not
+//! report it here, a test fails. Secrets never arrive: on serialization, only whether they are set remains.
 
 use std::{collections::HashSet, time::Duration};
 
@@ -19,12 +19,12 @@ use crate::{
     Config, ALLOWED,
 };
 
-/// De un secreto, solo si está puesto.
+/// Of a secret, only whether it is set.
 pub fn is_set<S: Serializer>(secret: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_bool(secret.as_ref().is_some_and(|x| !x.trim().is_empty()))
 }
 
-/// Una URL puede llevar usuario y contraseña.
+/// A URL may carry a username and password.
 pub fn without_key<S: Serializer>(url: &str, s: S) -> Result<S::Ok, S::Error> {
     match reqwest::Url::parse(url) {
         Ok(mut u) if u.password().is_some() || !u.username().is_empty() => {
@@ -36,13 +36,13 @@ pub fn without_key<S: Serializer>(url: &str, s: S) -> Result<S::Ok, S::Error> {
     }
 }
 
-/// De dónde ha salido cada ajuste: del fichero, de una variable o del valor por defecto.
+/// Where each setting came from: the file, a variable or the default value.
 #[derive(Debug, Default)]
 pub struct Provenance {
     pub file: String,
-    /// Los que están escritos en el fichero, como `registro.max_eventos`. Sin sus valores.
+    /// Those written in the file, such as `log.max_events`. Without their values.
     written: HashSet<String>,
-    /// (ajuste, variable que lo ha puesto)
+    /// (setting, the variable that set it)
     variables: Vec<(&'static str, &'static str)>,
 }
 
@@ -79,14 +79,14 @@ impl Provenance {
             Some((section, key)) => format!("{} → [{section}] {key}", self.file),
             None => format!("{} → {setting}", self.file),
         };
-        // Los secretos, mejor en una variable que escritos en el repo.
+        // Secrets are better in a variable than written in the repo.
         let better = match setting {
             "origin.secret" => Some("CANARYWALL_ORIGIN_SECRET"),
             "alert.webhook" => Some("CANARYWALL_ALERT_WEBHOOK"),
             _ => None,
         };
         match self.set_by(setting).or(better.filter(|_| !self.written.contains(setting))) {
-            // De PORT solo sale el puerto.
+            // From PORT, only the port is taken.
             Some("PORT") => format!("{in_file} · variable PORT"),
             Some(v) => format!("variable {v}"),
             None => in_file,
@@ -95,12 +95,12 @@ impl Provenance {
 }
 
 struct Setting {
-    /// Dónde está en la `Config`. Con un = delante, algo fijo en el código.
+    /// Where it is in the `Config`. With a leading =, something fixed in the code.
     path: &'static str,
     name: Bilingual,
-    /// Detrás de un número o, si es un sí o no, lo que se dice cuando es que sí.
+    /// After a number or, if it is a yes/no, what is said when it is yes.
     unit: Bilingual,
-    /// Lo que se dice si vale cero, está vacío o es que no.
+    /// What is said when it is zero, empty or no.
     empty: Bilingual,
 }
 
@@ -113,7 +113,7 @@ const SECONDS: Bilingual = ["segundos", "seconds"];
 const BYTES: Bilingual = ["bytes", "bytes"];
 const HOURS: Bilingual = ["horas", "hours"];
 
-/// Las familias de cebos, en el orden del panel.
+/// The decoy families, in panel order.
 pub const FAMILIES: [(&str, Bilingual); 6] = [
     ("secrets", ["Ficheros con claves", "Files with keys"]),
     ("copies", ["Copias y volcados", "Backups and dumps"]),
@@ -123,7 +123,7 @@ pub const FAMILIES: [(&str, Bilingual); 6] = [
     ("login", ["Formularios de acceso", "Login forms"]),
 ];
 
-/// Cada apartado empieza en el ajuste que se dice.
+/// Each section begins at the named setting.
 const SECTIONS: [(&str, Bilingual); 6] = [
     ("origin.secret_header", ["Quién es el visitante", "Who the visitor is"]),
     ("log.personal_data_days", ["Registro y datos personales", "Log and personal data"]),
@@ -174,7 +174,7 @@ const SETTINGS: &[Setting] = &[
     a("panel", ["Escucha este panel en", "Listens for this panel on"], NONE, NONE),
 ];
 
-/// La configuración con la que ha arrancado el muro.
+/// The configuration the wall started with.
 pub struct Settings {
     values: Value,
     provenance: Provenance,
@@ -198,14 +198,14 @@ impl Settings {
     fn value(&self, a: &Setting, l: usize) -> String {
         let horas = |d: Duration| json!(d.as_secs() / 3600);
         let v = match a.path {
-            // Sin IP no se sabe quién vuelve.
+            // Without an IP there is no telling who comes back.
             "=validity" if self.read("log.personal_data_days") == 0 => Value::Null,
             "=validity" => horas(VALIDITY),
             "=alive" => horas(ALIVE),
             "=prompts_minute" => json!(prompts::PER_MINUTE),
             "=prompts_at_once" => json!(prompts::AT_ONCE),
             "=prompts_wait" => json!(prompts::WAIT.as_secs()),
-            // El fichero que dice la config no se usa si el secreto llega por una variable.
+            // The file named by the config is not used if the secret arrives via a variable.
             "secret" if self.provenance.set_by("secret").is_some() => return ["puesta", "set"][l].into(),
             r => self.read(r).clone(),
         };
@@ -223,7 +223,7 @@ impl Settings {
         format!("{text} {}", if v.is_number() { a.unit[l] } else { "" }).trim_end().into()
     }
 
-    /// `permitidas`: las que está usando el muro.
+    /// `allowed`: the ones the wall is using.
     pub fn view(&self, allowed: &[Pattern], l: usize) -> Value {
         let custom = self.read("allowed.paths").as_array().map_or(0, Vec::len);
         let allowed: Vec<Value> = allowed
@@ -310,12 +310,12 @@ mod tests {
         (cfg, a)
     }
 
-    /// El ajuste con ese nombre, en español: (valor, de dónde sale, dónde se cambia).
+    /// The setting with that name, in Spanish: (value, where it comes from, where it is changed).
     fn line(v: &Value, name: &str) -> (String, String, String) {
         let a = v["sections"].as_array().unwrap().iter()
             .flat_map(|s| s["settings"].as_array().unwrap())
             .find(|a| a["name"] == name)
-            .unwrap_or_else(|| panic!("no está «{name}»"));
+            .unwrap_or_else(|| panic!("«{name}» not found"));
         let t = |k: &str| a[k].as_str().unwrap().to_string();
         (t("value"), t("source"), t("where"))
     }
@@ -330,13 +330,13 @@ mod tests {
     }
 
     #[test]
-    fn ningun_ajuste_se_queda_sin_contar() {
+    fn no_setting_goes_uncounted() {
         let mut all = Vec::new();
         leaves("", &serde_json::to_value(Config::default()).unwrap(), &mut all);
         let mut counted: Vec<String> =
             SETTINGS.iter().map(|a| a.path).filter(|r| !r.starts_with('=')).map(String::from).collect();
         counted.extend(FAMILIES.iter().map(|(f, _)| format!("decoys.{f}")));
-        // Estos tienen su propia lista en el panel.
+        // These have their own list in the panel.
         counted.extend(["allowed.defaults", "allowed.paths", "trap"].map(String::from));
         all.sort();
         counted.sort();
@@ -344,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn se_ve_lo_cargado_y_donde_se_cambia() {
+    fn shows_what_is_loaded_and_where_it_changes() {
         let (_, a) = load(
             "upstream = \"http://web:1\"\nlisten = \"0.0.0.0:80\"\n[ratelimit]\nper_minute = 0\n[log]\nmax_events = 5000\n\
              [origin]\nsources = [\"cf-connecting-ip\", \"connection\"]",
@@ -362,20 +362,20 @@ mod tests {
         es("De dónde sale la IP, por orden", "cf-connecting-ip → connection", "file", "muro.toml → [origin] sources");
         es("Escucha a los visitantes en", "0.0.0.0:9999", "variable", "muro.toml → listen · variable PORT");
         es("Cada visitante ve la misma clave", "24 horas", "fixed", "fijo en el código");
-        // Lo mismo, en inglés.
+        // The same, in English.
         let en = a.view(&[], EN).to_string();
         assert!(en.contains("\"5,000\"") && en.contains("\"no limit\"") && en.contains("fixed in the code"));
     }
 
     #[test]
-    fn sin_guardar_ip_no_hay_clave_estable() {
+    fn without_storing_ip_there_is_no_stable_key() {
         let v = load("upstream = \"http://web:1\"\n[log]\npersonal_data_days = 0", &[]).1.view(&[], ES);
         assert!(line(&v, "Cada visitante ve la misma clave").0.starts_with("no"));
         assert_eq!(line(&v, "Se borran IP y navegador a los").0, "no se guardan");
     }
 
     #[test]
-    fn los_secretos_no_salen_solo_si_estan() {
+    fn secrets_leak_only_whether_they_are_set() {
         let toml = "upstream = \"http://ana:clave-de-ana@web:1\"";
         let v = load(toml, &[]).1.view(&[], ES);
         assert_eq!(line(&v, "Valor de esa cabecera"), ("sin poner".into(), "default".into(), "variable CANARYWALL_ORIGIN_SECRET".into()));
@@ -396,7 +396,7 @@ mod tests {
         for s in secrets.iter().chain(&["clave-de-ana", "T0K3N"]) {
             assert!(!todo.contains(s), "sale {s}");
         }
-        // Tampoco si están escritos en el fichero.
+        // Not even if they are written in the file.
         let (_, a) = load(&format!("{toml}\n[origin]\nsecret = \"{}\"", secrets[0]), &[]);
         let v = a.view(&[], ES);
         assert!(!format!("{v}{}{:?}", a.values, a.provenance).contains(secrets[0]));
@@ -404,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn la_allowlist_es_la_que_usa_el_muro() {
+    fn the_allowlist_is_the_one_the_wall_uses() {
         let (cfg, a) = load("upstream = \"http://web:1\"\n[allowed]\npaths = [\"/a\", \"/b/*\", \"re:/c[0-9]\"]", &[]);
         let wall: Vec<Pattern> = crate::allowed(&cfg.allowed).unwrap();
         let v = a.view(&wall, ES);
@@ -419,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn familias_y_trampas_propias() {
+    fn families_and_custom_traps() {
         let (_, a) = load(
             "upstream = \"http://web:1\"\n[decoys]\ncloud = false\n[[trap]]\npath = \"/privado/*\"\ndecoy = \"git-config\"", &[]);
         let v = a.view(&[], ES);
@@ -433,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn los_dos_idiomas_estan_completos() {
+    fn both_languages_are_complete() {
         for a in SETTINGS {
             assert!(!a.name[ES].is_empty() && !a.name[EN].is_empty(), "{}", a.path);
             for t in [a.unit, a.empty] {

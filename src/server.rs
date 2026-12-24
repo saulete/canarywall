@@ -1,6 +1,6 @@
-//! El puerto público: cuántas conexiones se atienden a la vez y cuánto se espera a cada una.
+//! The public port: how many connections are served at once and how long each one is waited for.
 //!
-//! `axum::serve` no pone plazos: quien abre conexiones y las deja a medias las ocupa para siempre.
+//! `axum::serve` sets no deadlines: whoever opens connections and leaves them half-done holds them forever.
 use std::{
     future::Future,
     io,
@@ -29,19 +29,19 @@ use tokio::{
     time::{sleep, timeout, Sleep},
 };
 
-/// Al parar, lo que se espera a las peticiones en curso.
+/// On shutdown, how long in-flight requests are waited for.
 const GRACE: Duration = Duration::from_secs(20);
-/// Lo que se espera a un visitante que no recoge la respuesta.
+/// How long a visitor who does not collect the response is waited for.
 const NO_READ: Duration = Duration::from_secs(60);
 const MAX_HEADERS: usize = 64 * 1024;
 
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Por encima, las conexiones nuevas esperan a que quede sitio. 0: sin tope.
+    /// Above this, new connections wait for room. 0: no cap.
     max_connections: usize,
-    /// Plazo para mandar las cabeceras enteras; también lo que dura una conexión sin usar. 0: sin plazo.
-    /// Más que el del proxy de delante (60 s en muchos): si reutiliza una justo al cerrarse, da un 502.
+    /// Deadline to send the full headers; also how long an idle connection lasts. 0: no deadline.
+    /// More than the one of the proxy in front (60 s in many): if it reuses one just as it closes, it gives a 502.
     headers_timeout_seconds: u64,
 }
 
@@ -66,7 +66,7 @@ pub async fn serve(l: TcpListener, paths: Router, cfg: &Config, shutdown: impl F
             let (tcp, visitor) = match l.accept().await {
                 Ok(x) => x,
                 Err(e) => {
-                    // Sin descriptores libres, por ejemplo: se sigue al quedar alguno.
+                    // No free descriptors, for example: we resume once one frees up.
                     if !matches!(e.kind(), io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset) {
                         eprintln!("while accepting a connection: {e}");
                         sleep(Duration::from_secs(1)).await;
@@ -82,7 +82,7 @@ pub async fn serve(l: TcpListener, paths: Router, cfg: &Config, shutdown: impl F
             let io = TokioIo::new(WithDeadline::new(tcp, NO_READ));
             let connection = in_flight.watch(http.serve_connection(io, service));
             tokio::spawn(async move {
-                // Un error aquí es de ese visitante: se ha ido o ha mandado algo ilegible.
+                // An error here belongs to that visitor: they left or sent something unreadable.
                 let _ = connection.await;
                 drop(slot);
             });
@@ -90,11 +90,11 @@ pub async fn serve(l: TcpListener, paths: Router, cfg: &Config, shutdown: impl F
     };
     tokio::select! { _ = accept_loop => {}, _ = shutdown => {} }
     drop(l);
-    // Se terminan las peticiones en curso, pero sin esperar para siempre.
+    // In-flight requests are finished, but without waiting forever.
     let _ = timeout(GRACE, in_flight.shutdown()).await;
 }
 
-/// Corta si el otro lado pasa el plazo entero sin recoger nada de lo que se le manda.
+/// Cuts off if the other side goes the whole deadline without collecting anything sent to it.
 struct WithDeadline<T> {
     io: T,
     deadline: Duration,
@@ -157,7 +157,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[tokio::test]
-    async fn quien_no_recoge_la_respuesta_se_corta_y_quien_va_lento_no() {
+    async fn whoever_does_not_collect_the_response_is_cut_off_and_a_slow_one_is_not() {
         let deadline = Duration::from_millis(200);
         let (wall, _visitante) = tokio::io::duplex(8);
         let e = WithDeadline::new(wall, deadline).write_all(&[0; 64]).await.unwrap_err();
@@ -171,7 +171,7 @@ mod tests {
                 visitor.read_exact(&mut b).await.unwrap();
             }
         });
-        // Tarda más que el plazo en total, pero nunca se para tanto.
+        // It takes longer than the deadline overall, but never pauses that long at once.
         WithDeadline::new(wall, deadline).write_all(&[0; 64]).await.unwrap();
         slow.await.unwrap();
     }

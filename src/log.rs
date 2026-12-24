@@ -1,4 +1,4 @@
-//! Log de eventos (JSONL y stdout) y retención de datos personales.
+//! Event log (JSONL and stdout) and personal-data retention.
 use std::{
     fs::File,
     io::{BufRead, BufReader, BufWriter, Read, Write},
@@ -15,15 +15,15 @@ use crate::{lock::Take, origin::Source};
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     file: String,
-    /// Días que se conservan IP, user-agent y query. 0: no se guardan nunca.
+    /// Days that IP, user-agent and query are kept. 0: never stored.
     pub personal_data_days: u32,
-    /// Toques que se conservan; los más viejos se borran.
+    /// Hits that are kept; the oldest are erased.
     max_events: usize,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { file: "eventos.jsonl".into(), personal_data_days: 14, max_events: 100_000 }
+        Self { file: "events.jsonl".into(), personal_data_days: 14, max_events: 100_000 }
     }
 }
 
@@ -32,9 +32,9 @@ impl Default for Config {
 pub struct Event {
     pub time: String,
     pub ip: String,
-    /// De dónde sale `ip`. Las demás se guardan tal como llegaron: pueden ser falsas.
+    /// Where `ip` comes from. The rest are stored as they arrived: they may be forged.
     pub ip_source: Source,
-    /// La petición traía la cabecera secreta del proxy de delante.
+    /// The request carried the secret header of the proxy in front.
     pub ip_verified: bool,
     pub ip_connection: String,
     pub cf_connecting_ip: Option<String>,
@@ -45,18 +45,18 @@ pub struct Event {
     pub x_forwarded_host: Option<String>,
     pub path: String,
     pub user_agent: String,
-    /// Patrón que ha casado.
+    /// The pattern that matched.
     pub trap: String,
-    /// Clave entregada en este toque.
+    /// Key delivered on this hit.
     pub canary: Option<String>,
-    /// Clave que trae el visitante; enmascarada si no es un canario nuestro.
+    /// Key the visitor brings; masked if it is not a canary of ours.
     pub presented_key: Option<String>,
     pub canary_used: bool,
-    /// Código HTTP de la respuesta; 0 en un log de antes de guardarlo.
+    /// HTTP status of the response; 0 in a log entry from before it was stored.
     pub status: u16,
-    /// Lo que escribió en la pasarela, si se guardó: el `id` en el fichero de prompts.
+    /// What it wrote in the gateway, if stored: the `id` in the prompts file.
     pub prompt: Option<String>,
-    /// Número de línea, contando las ya borradas: no cambia mientras el muro siga en marcha.
+    /// Line number, counting those already erased: it does not change while the wall stays up.
     #[serde(skip)]
     pub position: u64,
 }
@@ -66,7 +66,7 @@ impl Event {
         for c in [&mut self.ip, &mut self.ip_connection, &mut self.user_agent] {
             c.clear();
         }
-        // El prompt caduca a la vez, en su fichero.
+        // The prompt expires at the same time, in its own file.
         for c in [&mut self.cf_connecting_ip, &mut self.x_real_ip, &mut self.x_forwarded_for, &mut self.prompt] {
             *c = None;
         }
@@ -82,14 +82,14 @@ impl Event {
 
 pub struct Log {
     cfg: Config,
-    /// Sin fichero (disco de solo lectura, sin permisos) queda stdout.
+    /// With no file (read-only disk, no permissions) stdout remains.
     log: Mutex<Inner>,
 }
 
 struct Inner {
     file: Option<File>,
     lines: usize,
-    /// Líneas borradas por delante desde que arrancó.
+    /// Lines erased from the front since it started.
     dropped: u64,
 }
 
@@ -102,7 +102,7 @@ impl Log {
         Self { log: Mutex::new(Inner { file: log, lines, dropped: 0 }), cfg }
     }
 
-    /// Con 0 días no se guarda ninguna IP, tampoco en memoria.
+    /// With 0 days no IP is stored, not even in memory.
     pub fn keeps_ips(&self) -> bool {
         self.cfg.personal_data_days > 0
     }
@@ -112,7 +112,7 @@ impl Log {
             e.anonymize();
         }
         let line = e.line();
-        // Si el log falla, se avisa y se sigue sirviendo.
+        // If the log fails, it is reported and serving continues.
         let mut log = self.log.take();
         match log.file.as_mut().map(|f| f.write_all(line.as_bytes())) {
             Some(Ok(())) => log.lines += 1,
@@ -123,9 +123,9 @@ impl Log {
         let _ = std::io::stdout().write_all(line.as_bytes());
     }
 
-    /// El toque en que se entregó un canario, si sigue en el log.
+    /// The hit on which a canary was delivered, if it is still in the log.
     pub fn leak(&self, canary: &str) -> Option<Event> {
-        // Línea a línea y sin interpretar las demás: el log entero no cabe en memoria muchas veces.
+        // Line by line, without parsing the rest: the whole log often does not fit in memory.
         let find = format!("\"canary\":\"{canary}\"");
         let mut f = BufReader::new(File::open(&self.cfg.file).ok()?);
         let mut line = Vec::new();
@@ -142,7 +142,7 @@ impl Log {
     }
 
     pub fn events(&self) -> Vec<Event> {
-        // El cerrojo solo se coge para abrir: si mientras se lee se cambia el fichero, se sigue con el de antes.
+        // The lock is only taken to open: if the file changes while reading, the previous one is kept.
         let (file, dropped) = {
             let log = self.log.take();
             (File::open(&self.cfg.file), log.dropped)
@@ -159,8 +159,8 @@ impl Log {
             .collect()
     }
 
-    /// Borra los datos personales viejos al arrancar y cada 6 horas, y mira cada minuto si sobran toques.
-    /// Va en otro hilo: con un fichero grande, la web no tiene por qué esperar.
+    /// Erases old personal data on start and every 6 hours, and checks every minute whether there are too many hits.
+    /// Runs on another thread: with a large file, the site need not wait.
     pub async fn expire(self: Arc<Self>) {
         let mut minute = 0u32;
         loop {
@@ -181,7 +181,7 @@ impl Log {
         }
     }
 
-    /// Deja los últimos `max_eventos` cuando se pasa un 10 %, para no reescribir a cada poco.
+    /// Keeps the last `max_events` when it goes 10% over, to avoid rewriting too often.
     fn truncate(&self) -> std::io::Result<()> {
         let max = self.cfg.max_events;
         let mut log = self.log.take();
@@ -203,18 +203,18 @@ impl Log {
         Ok(())
     }
 
-    /// Con el log cogido: nadie escribe en el fichero que se va. `copia` pasa del viejo al nuevo, línea
-    /// a línea, y dice si ha cambiado algo.
+    /// With the log held: no one writes to the file on its way out. `copy` moves from the old to the new, line
+    /// by line, and says whether anything changed.
     fn replace_file(
         &self,
         log: &mut Inner,
         copy: impl FnOnce(&mut BufReader<File>, &mut BufWriter<File>) -> std::io::Result<bool>,
     ) -> std::io::Result<()> {
-        let fresh = format!("{}.nuevo", self.cfg.file);
+        let fresh = format!("{}.new", self.cfg.file);
         let mut out = BufWriter::new(File::create(&fresh)?);
-        let cambia = copy(&mut BufReader::new(File::open(&self.cfg.file)?), &mut out)?;
+        let changed = copy(&mut BufReader::new(File::open(&self.cfg.file)?), &mut out)?;
         out.flush()?;
-        if !cambia {
+        if !changed {
             return std::fs::remove_file(&fresh);
         }
         std::fs::rename(&fresh, &self.cfg.file)?;
@@ -224,32 +224,32 @@ impl Log {
 
     fn anonymize_old(&self) -> std::io::Result<()> {
         let ratelimit = Local::now() - TimeDelta::days(self.cfg.personal_data_days.into());
-        let viejo = |e: &Event| DateTime::parse_from_rfc3339(&e.time).map_or(true, |h| h < ratelimit);
-        // Con el log cogido no entra ningún evento mientras se reescribe.
+        let old = |e: &Event| DateTime::parse_from_rfc3339(&e.time).map_or(true, |h| h < ratelimit);
+        // With the log held no event comes in while it is being rewritten.
         let mut log = self.log.take();
         if log.file.is_none() {
             return Ok(());
         }
         self.replace_file(&mut log, |f, fresh| {
-            let (mut cambia, mut l) = (false, Vec::new());
+            let (mut changed, mut l) = (false, Vec::new());
             while f.read_until(b'\n', &mut l)? > 0 {
-                // Una línea ilegible se vacía, pero sigue ocupando su sitio: los números no se mueven.
+                // An unreadable line is emptied but still holds its place: the numbers do not move.
                 match serde_json::from_slice::<Event>(&l) {
-                    Ok(mut e) if viejo(&e) => {
+                    Ok(mut e) if old(&e) => {
                         e.anonymize();
                         let line = e.line();
-                        cambia |= line.as_bytes() != l;
+                        changed |= line.as_bytes() != l;
                         fresh.write_all(line.as_bytes())?;
                     }
                     Ok(_) => fresh.write_all(&l)?,
                     Err(_) => {
-                        cambia |= l != b"\n";
+                        changed |= l != b"\n";
                         fresh.write_all(b"\n")?;
                     }
                 }
                 l.clear();
             }
-            Ok(cambia)
+            Ok(changed)
         })
     }
 }
@@ -278,7 +278,7 @@ mod tests {
     fn log(max: usize) -> Log {
         let dir = std::env::temp_dir().join(format!("canarywall-registro-{:x}", rand::random::<u128>()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("eventos.jsonl").to_str().unwrap().to_string();
+        let file = dir.join("events.jsonl").to_str().unwrap().to_string();
         Log::new(Config { file, max_events: max, ..Default::default() })
     }
 
@@ -290,11 +290,11 @@ mod tests {
     }
 
     #[test]
-    fn el_fichero_no_crece_sin_fin_y_cada_toque_conserva_su_numero() {
+    fn the_file_does_not_grow_forever_and_each_hit_keeps_its_number() {
         let r = log(100);
         record(&r, 0, 110);
         r.truncate().unwrap();
-        assert_eq!(r.events().len(), 110, "con un margen, para no reescribir a cada toque");
+        assert_eq!(r.events().len(), 110, "with a margin, to avoid rewriting on every hit");
         record(&r, 110, 115);
         r.truncate().unwrap();
         record(&r, 115, 118);
@@ -306,7 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn al_arrancar_cuenta_lo_que_ya_habia() {
+    fn on_start_it_counts_what_was_already_there() {
         let r = log(100);
         record(&r, 0, 130);
         let other = Log::new(Config { file: r.cfg.file.clone(), max_events: 100, ..Default::default() });
@@ -316,20 +316,20 @@ mod tests {
     }
 
     #[test]
-    fn un_log_de_antes_no_dice_el_estado() {
+    fn an_old_log_entry_does_not_report_the_status() {
         let e: Event = serde_json::from_str(r#"{"hora":"x","ruta":"/.env"}"#).unwrap();
         assert_eq!(e.status, 0);
     }
 
     #[test]
-    fn encuentra_la_fuga_de_cada_canario() {
+    fn finds_the_leak_of_each_canary() {
         let r = log(1000);
-        assert!(r.leak("sk-a").is_none(), "sin nada apuntado");
+        assert!(r.leak("sk-a").is_none(), "with nothing recorded");
         record(&r, 0, 50);
         for (n, c) in ["sk-a", "sk-ab"].iter().enumerate() {
             r.record(&mut Event { canary: Some(c.to_string()), path: format!("/f{n}"), ..Default::default() });
         }
-        // Quien lo escribe en otra parte no cuenta como fuga.
+        // Writing it elsewhere does not count as a leak.
         let falso = r#"x","canary":"sk-z"#;
         r.record(&mut Event { user_agent: falso.into(), presented_key: Some("sk-ab".into()), ..Default::default() });
         record(&r, 50, 60);
@@ -339,23 +339,23 @@ mod tests {
     }
 
     #[test]
-    fn lo_viejo_se_anonimiza_sin_mover_los_numeros() {
+    fn old_data_is_anonymized_without_moving_the_numbers() {
         let r = log(1000);
         let hace = |days| (Local::now() - TimeDelta::days(days)).to_rfc3339();
-        for (days, path) in [(30, "/vieja?a=1"), (1, "/nueva?a=1")] {
+        for (days, path) in [(30, "/old?a=1"), (1, "/new?a=1")] {
             r.record(&mut Event { time: hace(days), ip: "203.0.113.1".into(), path: path.into(), ..Default::default() });
         }
         std::fs::File::options().append(true).open(&r.cfg.file).unwrap().write_all(b"rota\n").unwrap();
         record(&r, 0, 1);
         r.anonymize_old().unwrap();
         let ev = r.events();
-        assert_eq!((ev[0].ip.as_str(), ev[0].path.as_str()), ("", "/vieja"));
-        assert_eq!((ev[1].ip.as_str(), ev[1].path.as_str()), ("203.0.113.1", "/nueva?a=1"));
-        assert_eq!((ev.len(), ev[2].position), (3, 3), "la línea rota sigue ocupando su sitio");
-        // Lo nuevo va al fichero nuevo, y sin cambios no se toca.
+        assert_eq!((ev[0].ip.as_str(), ev[0].path.as_str()), ("", "/old"));
+        assert_eq!((ev[1].ip.as_str(), ev[1].path.as_str()), ("203.0.113.1", "/new?a=1"));
+        assert_eq!((ev.len(), ev[2].position), (3, 3), "the broken line still holds its place");
+        // New entries go to the new file, and with no change it is left untouched.
         record(&r, 1, 2);
         r.anonymize_old().unwrap();
         assert_eq!(r.events().len(), 4);
-        assert!(!std::path::Path::new(&format!("{}.nuevo", r.cfg.file)).exists());
+        assert!(!std::path::Path::new(&format!("{}.new", r.cfg.file)).exists());
     }
 }
