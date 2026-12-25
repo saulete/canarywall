@@ -628,8 +628,8 @@ mod tests {
     #[test]
     fn each_sample_is_in_its_family() {
         for m in SAMPLES {
-            let (list, _) = crate::catalog::family(m.family).unwrap();
-            let matches = |p: &str| crate::patterns::Pattern::new(p).unwrap().matches(&m.path.to_lowercase());
+            let (list, _) = canarywall_decoys::catalog::family(m.family).unwrap();
+            let matches = |p: &str| canarywall_decoys::patterns::Pattern::new(p).unwrap().matches(&m.path.to_lowercase());
             assert!(list.iter().any(|(p, _)| matches(p)), "{}", m.path);
         }
     }

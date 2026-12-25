@@ -7,7 +7,11 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/saulete/canarywall"
 publish = false
 
+[workspace]
+members = ["decoys"]
+
 [dependencies]
+canarywall-decoys = { path = "decoys", features = ["random"] }
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "sync", "signal"] }
 hyper = { version = "1", features = ["http1", "server"] }
@@ -24,3 +28,6 @@ sha2 = "0.10"
 rand = "0.9"
 chrono = "0.4"
 base64 = "0.22"
+
+[dev-dependencies]
+canarywall-decoys = { path = "decoys", features = ["test-util"] }

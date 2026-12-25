@@ -129,6 +129,7 @@ version = "0.0.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "canarywall-decoys",
  "chrono",
  "futures-util",
  "hmac",
@@ -143,6 +144,22 @@ dependencies = [
  "sha2",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "canarywall-decoys"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "hmac",
+ "http",
+ "percent-encoding",
+ "rand 0.9.5",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

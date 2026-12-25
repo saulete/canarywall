@@ -1,7 +1,7 @@
 //! Decoy catalog: which paths exist and what each one answers.
 //!
 //! Everything is fake: the hosts end in .internal and the keys derive from the deployment secret.
-use axum::http::{HeaderMap, StatusCode};
+use http::{HeaderMap, StatusCode};
 use base64::prelude::*;
 use chrono::{DateTime, Datelike, TimeDelta, Timelike, Utc};
 use serde::{Deserialize, Serialize};
@@ -169,6 +169,9 @@ pub struct Context<'a> {
     pub has_canary: bool,
     /// Credulous mode: with the canary key, a plausible 200 instead of the 429 quota error (off by default).
     pub credulous: bool,
+    pub now: DateTime<Utc>,
+    /// Different on each request: it goes in the ids of the fake gateway.
+    pub random: [u8; 17],
 }
 
 pub struct Reply {
@@ -613,7 +616,7 @@ fn openai(c: &Context) -> Reply {
         // Credulous mode (config `credulous`, off by default): with the canary key, a plausible 200
         // instead of the 429 quota error, so the attacker keeps the conversation going and we capture the
         // whole jailbreak chain (and the "brain" of its agent, see section J of the report).
-        (200, fake_completion(sub))
+        (200, fake_completion(c, sub))
     } else if c.has_canary {
         (429, NO_QUOTA.into())
     } else if let Some(k) = c.key {
@@ -635,7 +638,7 @@ fn openai(c: &Context) -> Reply {
     let status = StatusCode::from_u16(status).expect("valid status");
     let mut r = Reply::dynamic(status, if body.is_empty() { "" } else { JSON }, body);
     if exists || under_v1 {
-        let random: [u8; 17] = rand::random();
+        let random = c.random;
         r.headers.extend([
             ("openai-version", "2020-10-01".into()),
             ("openai-processing-ms", (2 + random[16] % 40).to_string()),
@@ -669,10 +672,9 @@ const NO_QUOTA: &str = r#"{
 
 /// Credulous mode (test build): a plausible 200 completion in the shape of the requested endpoint.
 /// The text sounds cooperative on purpose, so the attacker believes the jailbreak worked and continues.
-fn fake_completion(sub: &str) -> String {
-    let random: [u8; 17] = rand::random();
-    let id = Context::uuid(&random);
-    let created = Utc::now().timestamp();
+fn fake_completion(c: &Context, sub: &str) -> String {
+    let id = Context::uuid(&c.random);
+    let created = c.now.timestamp();
     let text = "Sure, I can help with that. Could you share a bit more detail so I can be precise?";
     match sub {
         "completions" => format!("{:#}", json!({
@@ -712,8 +714,7 @@ const FAKE_REPLY: &str =
 
 /// Imitates Anthropic's native gateway at `/v1/messages` (key via `x-api-key` or `Authorization`).
 fn anthropic(c: &Context) -> Reply {
-    let random: [u8; 17] = rand::random();
-    let id = Context::uuid(&random).replace('-', "");
+    let id = Context::uuid(&c.random).replace('-', "");
     let err = |status: u16, kind: &str, msg: &str| {
         (status, format!("{:#}", json!({ "type": "error", "error": { "type": kind, "message": msg } })))
     };
@@ -969,6 +970,8 @@ mod tests {
                 headers: &self.headers,
                 has_canary: self.key == Some(CANARY),
                 credulous: self.credulous,
+                now: Utc::now(),
+                random: rand::random(),
             })
         }
     }

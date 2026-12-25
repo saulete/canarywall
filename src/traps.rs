@@ -364,6 +364,8 @@ impl Traps {
             headers: &v.headers,
             has_canary: v.has_canary,
             credulous: self.credulous,
+            now: chrono::Utc::now(),
+            random: rand::random(),
         })
     }
 

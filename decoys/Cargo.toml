@@ -1,0 +1,29 @@
+[package]
+name = "canarywall-decoys"
+version = "0.0.1"
+edition = "2021"
+description = "Believable decoys and signed canary keys, with no I/O: runs in a server or compiled to WASM"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/saulete/canarywall"
+publish = false
+
+[features]
+# Random keys. Without it, `Secret::canary_for` still gives a key per label (WASM has no system randomness).
+random = ["dep:rand"]
+test-util = []
+
+[dependencies]
+http = "1"
+percent-encoding = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+hmac = "0.12"
+sha2 = "0.10"
+rand = { version = "0.9", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+base64 = "0.22"
+
+[dev-dependencies]
+rand = "0.9"
+chrono = "0.4"

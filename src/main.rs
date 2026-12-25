@@ -5,13 +5,11 @@
 mod settings;
 mod alert;
 mod canary;
-mod catalog;
 mod lock;
 mod ratelimit;
 mod store;
 mod origin;
 mod panel;
-mod patterns;
 mod prompts;
 mod proxy;
 mod log;
@@ -37,7 +35,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use patterns::Pattern;
+use canarywall_decoys::{catalog, patterns::{self, Pattern}};
 
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -183,7 +181,7 @@ fn config(var: impl Fn(&str) -> Option<String>) -> Result<(Config, settings::Pro
     if !cfg.panel.ip().is_loopback() {
         return Err("`panel` must listen on loopback".into());
     }
-    // This one is read by `canary::Secret::load`.
+    // This one is read by `canary::load`.
     if var("CANARYWALL_SECRET").is_some() {
         prov.variable("secret", "CANARYWALL_SECRET");
     }
@@ -210,7 +208,7 @@ fn build(cfg: Config, provenance: settings::Provenance) -> Result<(Arc<Wall>, Ar
     let is_allowed = |r: &str| allowed.iter().any(|p| p.matches(r));
 
     let client = proxy::client()?;
-    let secret = canary::Secret::load(&cfg.secret)?;
+    let secret = canary::load(&cfg.secret)?;
     let days = cfg.log.personal_data_days;
     let prompts = Arc::new(prompts::Prompts::new(cfg.capture, days, secret.clone()));
     let log = Arc::new(log::Log::new(cfg.log));
