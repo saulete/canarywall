@@ -50,6 +50,14 @@ pub enum Decoy {
     Npmrc,
     Kube,
     CredentialsJson,
+    GitRef,
+    GitLog,
+    Railway,
+    ConfigYaml,
+    SecretsJson,
+    ApiKeys,
+    Dockerfile,
+    Requirements,
     Gateway,
     AiPlugin,
     Wordpress,
@@ -64,6 +72,16 @@ const SECRETS: &[(&str, Decoy)] = &[
     ("/config.json", Decoy::ConfigJson),
     ("/web.config", Decoy::WebConfig),
     ("/docker-compose.yml", Decoy::Compose),
+    ("/docker-compose.yaml", Decoy::Compose),
+    ("/.git/refs/heads/main", Decoy::GitRef),
+    ("/.git/logs/head", Decoy::GitLog),
+    ("/railway.json", Decoy::Railway),
+    ("/config.yaml", Decoy::ConfigYaml),
+    ("/config.yml", Decoy::ConfigYaml),
+    ("/secrets.json", Decoy::SecretsJson),
+    ("/api-keys.json", Decoy::ApiKeys),
+    ("/dockerfile", Decoy::Dockerfile),
+    ("/requirements.txt", Decoy::Requirements),
 ];
 const COPIES: &[(&str, Decoy)] = &[
     ("/backup.zip", Decoy::Zip),
@@ -85,6 +103,10 @@ const CLOUD: &[(&str, Decoy)] = &[
 ];
 const AI: &[(&str, Decoy)] = &[
     ("/v1/chat/completions", Decoy::Gateway),
+    // One by one: `/v1/*` would swallow Anthropic's `/v1/messages` and a real API's paths.
+    ("/v1/completions", Decoy::Gateway),
+    ("/v1/responses", Decoy::Gateway),
+    ("/v1/embeddings", Decoy::Gateway),
     ("/v1/models", Decoy::Gateway),
     ("/llm", Decoy::Gateway),
     ("/llm/*", Decoy::Gateway),
@@ -190,7 +212,10 @@ impl Decoy {
     /// Only the ones leading to the fake gateway: those are what come back to us if someone uses them.
     pub fn has_canary(self) -> bool {
         use Decoy::*;
-        matches!(self, Env | ConfigJson | WebConfig | Compose | Zip | Sql | Php)
+        matches!(
+            self,
+            Env | ConfigJson | WebConfig | Compose | Zip | Sql | Php | Railway | ConfigYaml | SecretsJson | ApiKeys | Dockerfile
+        )
     }
 
     pub fn respond(self, c: &Context) -> Reply {
@@ -209,6 +234,14 @@ impl Decoy {
             Self::Npmrc => (TEXT, npmrc(c).into()),
             Self::Kube => (TEXT, kube(c).into()),
             Self::CredentialsJson => (JSON, credentials_json(c).into()),
+            Self::GitRef => (TEXT, (commit(c, 0) + "\n").into()),
+            Self::GitLog => (TEXT, git_log(c).into()),
+            Self::Railway => (JSON, railway(c).into()),
+            Self::ConfigYaml => ("text/yaml", config_yaml(c).into()),
+            Self::SecretsJson => (JSON, secrets_json(c).into()),
+            Self::ApiKeys => (JSON, api_keys(c).into()),
+            Self::Dockerfile => (TEXT, dockerfile(c).into()),
+            Self::Requirements => (TEXT, REQUIREMENTS.into()),
             Self::AiPlugin => (JSON, ai_plugin(c).into()),
             Self::Gateway => return gateway(c),
             Self::Wordpress => return wordpress(c),
@@ -281,9 +314,14 @@ impl Context<'_> {
     fn db(&self) -> String {
         format!("postgres://app:{}@{}:5432/app", self.key("db", 20), self.host("db"))
     }
+    fn redis(&self) -> String {
+        format!("redis://:{}@{}:6379/0", self.key("redis", 24), self.host("cache"))
+    }
     /// When a file was «modified»: fixed within a deployment and different across them. The copies,
     /// after what they copy.
     fn date(&self, path: &str) -> DateTime<Utc> {
+        // Git writes both at once.
+        let path = if path == "/.git/logs/head" { GIT_MAIN } else { path };
         let copy = [".zip", ".sql", ".bak"].iter().any(|x| path.ends_with(x));
         let b = self.secret.bytes(&format!("fecha:{path}"), 4);
         let days = if copy { 200 + i64::from(b[0]) % 80 } else { i64::from(b[0]) % 200 };
@@ -314,14 +352,13 @@ fn env(c: &Context) -> String {
         .unwrap_or("production");
     format!(
         "APP_ENV={env_name}\nAPP_DEBUG=false\nAPP_URL={}\nAPP_KEY={}\n\n\
-         DATABASE_URL={}\nREDIS_URL=redis://:{}@{}:6379/0\n\n\
+         DATABASE_URL={}\nREDIS_URL={}\n\n\
          # TODO move to the vault\nLLM_API_BASE={}\nLLM_API_KEY={}\n\n\
          SMTP_HOST={}\nSMTP_USER=mailer\nSMTP_PASSWORD={}\n",
         c.base,
         c.hex("app", 64),
         c.db(),
-        c.key("redis", 24),
-        c.host("cache"),
+        c.redis(),
         c.api,
         c.canary,
         c.host("smtp"),
@@ -339,6 +376,82 @@ fn git_config(c: &Context) -> String {
         c.host("git"),
     )
 }
+
+const GIT_MAIN: &str = "/.git/refs/heads/main";
+
+/// The branch's last commit, or the one `back` steps before.
+fn commit(c: &Context, back: usize) -> String {
+    c.hex(&format!("commit-{back}"), 40)
+}
+
+/// A clone and two pulls: it ends in what `refs/heads/main` says, at the time of its date.
+fn git_log(c: &Context) -> String {
+    let (last, who) = (c.date(GIT_MAIN).timestamp(), format!("deploy <deploy@{}>", c.host("build")));
+    let days = |back: usize| i64::from(c.secret.bytes(&format!("commit-days-{back}"), 1)[0]) % 20 + 1;
+    let line = |old: String, new: usize, ago: i64, what: &str| format!("{old} {} {who} {} +0000\t{what}\n", commit(c, new), last - ago * 86_400);
+    [
+        line("0".repeat(40), 2, days(2) + days(1), &format!("clone: from https://{}/web/app.git", c.host("git"))),
+        line(commit(c, 2), 1, days(1), "pull: Fast-forward"),
+        line(commit(c, 1), 0, 0, "pull: Fast-forward"),
+    ]
+    .concat()
+}
+
+fn railway(c: &Context) -> String {
+    let start = format!("LLM_API_BASE={} LLM_API_KEY={} uvicorn app.main:app --host 0.0.0.0 --port $PORT", c.api, c.canary);
+    let v = json!({
+        "$schema": "https://railway.com/railway.schema.json",
+        "build": { "builder": "DOCKERFILE", "dockerfilePath": "Dockerfile" },
+        "deploy": { "startCommand": start, "healthcheckPath": "/health", "restartPolicyType": "ON_FAILURE", "restartPolicyMaxRetries": 10 },
+    });
+    format!("{v:#}\n")
+}
+
+/// `config.yaml` is what LiteLLM, the proxy the gateway imitates, calls its own.
+fn config_yaml(c: &Context) -> String {
+    let model = |name: &str| {
+        format!("  - model_name: {name}\n    litellm_params:\n      model: openai/{name}\n      api_base: {}\n      api_key: {}\n", c.api, c.canary)
+    };
+    format!(
+        "model_list:\n{}{}\nlitellm_settings:\n  drop_params: true\n  num_retries: 2\n\ngeneral_settings:\n  database_url: {}\n",
+        model("gpt-4o"),
+        model("gpt-4o-mini"),
+        c.db(),
+    )
+}
+
+fn secrets_json(c: &Context) -> String {
+    let v = json!({
+        "database": { "url": c.db() },
+        "redis": { "url": c.redis() },
+        "llm": { "baseUrl": c.api, "apiKey": c.canary },
+        "smtp": { "host": c.host("smtp"), "user": "mailer", "password": c.key("smtp", 18) },
+        "session": { "secret": c.hex("session", 48) },
+    });
+    format!("{v:#}\n")
+}
+
+fn api_keys(c: &Context) -> String {
+    let created = |days: i64| (c.date("/api-keys.json") - TimeDelta::days(days)).format("%Y-%m-%d").to_string();
+    let v = json!({ "keys": [
+        { "name": "llm-gateway", "baseUrl": c.api, "key": c.canary, "scopes": ["chat", "models"], "createdAt": created(12) },
+        { "name": "npm-registry", "baseUrl": format!("https://{}", c.host("npm")), "key": format!("npm_{}", c.key("npm", 36)), "scopes": ["read"], "createdAt": created(40) },
+    ] });
+    format!("{v:#}\n")
+}
+
+fn dockerfile(c: &Context) -> String {
+    format!(
+        "FROM python:3.12-slim\n\nWORKDIR /app\n\nCOPY requirements.txt .\nRUN pip install --no-cache-dir -r requirements.txt\n\nCOPY . .\n\n\
+         ENV APP_ENV=production\n# TODO move to the vault\nENV LLM_API_BASE={}\nENV LLM_API_KEY={}\n\n\
+         EXPOSE 8080\nCMD [\"uvicorn\", \"app.main:app\", \"--host\", \"0.0.0.0\", \"--port\", \"8080\"]\n",
+        c.api, c.canary,
+    )
+}
+
+/// What the Dockerfile installs. No key: a list of packages has nowhere to put one.
+const REQUIREMENTS: &str = "alembic==1.13.2\nfastapi==0.112.0\nhttpx==0.27.0\nopenai==1.40.3\npsycopg[binary]==3.2.1\npydantic==2.8.2\n\
+    python-dotenv==1.0.1\nredis==5.0.8\nsqlalchemy==2.0.32\nuvicorn[standard]==0.30.5\n";
 
 fn config_json(c: &Context) -> String {
     let v = json!({
@@ -1220,6 +1333,105 @@ mod tests {
             assert!(bien && t.contains("remote.origin.url=https://"), "{t}");
         }
         assert_eq!(probe("/.git/head").reply().text(), "ref: refs/heads/main\n");
+    }
+
+    #[test]
+    fn the_openai_family_covers_the_paths_that_were_missing() {
+        let default = Families::default().traps();
+        for path in ["/v1/completions", "/v1/responses", "/v1/embeddings"] {
+            assert!(default.iter().any(|(p, ..)| *p == path), "{path} is on by default");
+            let v = |r: &Reply| serde_json::from_slice::<serde_json::Value>(&r.body).unwrap();
+            let r = Req { post: true, ..probe(path) }.reply();
+            assert_eq!((r.status.as_u16(), r.text().contains("You didn't provide an API key")), (401, true), "{path}");
+            let r = Req { key: Some("sk-abcdefghijklmnopqrstuvwxyz0123456789"), post: true, ..probe(path) }.reply();
+            assert_eq!((r.status.as_u16(), &v(&r)["error"]["code"]), (401, &json!("invalid_api_key")), "{path}");
+            let r = Req { key: Some(CANARY), post: true, ..probe(path) }.reply();
+            assert_eq!((r.status.as_u16(), &v(&r)["error"]["code"]), (429, &json!("insufficient_quota")), "{path}");
+        }
+        // Not a wildcard: it would swallow Anthropic's and a real API's.
+        for path in ["/v1/messages", "/v1/users", "/v1/orders/7", "/package.json"] {
+            assert!(!default.iter().any(|(p, ..)| crate::patterns::Pattern::new(p).unwrap().matches(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_new_files_carry_the_canary_and_are_what_they_say() {
+        for (path, kind, chunk) in [
+            ("/railway.json", "application/json", "railway.schema.json"),
+            ("/config.yaml", "text/yaml", "model_list:"),
+            ("/config.yml", "text/yaml", "model_list:"),
+            ("/secrets.json", "application/json", "\"database\""),
+            ("/api-keys.json", "application/json", "\"keys\""),
+            ("/docker-compose.yaml", "text/yaml", "POSTGRES_USER"),
+            ("/dockerfile", "text/plain; charset=utf-8", "FROM python:"),
+        ] {
+            let r = probe(path).reply();
+            let t = r.text();
+            assert_eq!((r.status.as_u16(), r.kind), (200, kind), "{path}");
+            assert!(t.contains(chunk) && t.contains(CANARY) && t.contains("https://web.example/llm/v1"), "{path}: {t}");
+            assert!(decoy_of(path).unwrap().0.has_canary(), "{path}");
+            if kind == "application/json" {
+                assert!(serde_json::from_str::<serde_json::Value>(&t).is_ok(), "{path}: {t}");
+            }
+        }
+        // A list of packages has nowhere to put a key.
+        let r = probe("/requirements.txt").reply();
+        assert!(!decoy_of("/requirements.txt").unwrap().0.has_canary());
+        assert!(r.text().lines().all(|l| l.contains("==")) && r.text().contains("openai=="), "{}", r.text());
+        assert_eq!(r.kind, "text/plain; charset=utf-8");
+    }
+
+    #[test]
+    fn the_new_files_tell_the_same_story_as_the_others() {
+        // Whoever compares two of them finds the same database and the same password.
+        let env = probe("/.env").reply().text();
+        let value = |k: &str| env.lines().find_map(|l| l.strip_prefix(k)).unwrap().to_string();
+        let secrets = probe("/secrets.json").reply().text();
+        for k in ["DATABASE_URL=", "REDIS_URL=", "SMTP_PASSWORD="] {
+            assert!(secrets.contains(&value(k)), "{k} {secrets}");
+        }
+        assert!(probe("/config.yaml").reply().text().contains(&value("DATABASE_URL=")));
+        assert_eq!(probe("/config.yaml").reply().body, probe("/config.yml").reply().body);
+        assert_eq!(probe("/docker-compose.yaml").reply().body, probe("/docker-compose.yml").reply().body);
+        // The image is built with the Dockerfile and the packages that are also there.
+        assert!(probe("/dockerfile").reply().text().contains("requirements.txt"));
+        assert!(probe("/railway.json").reply().text().contains("\"Dockerfile\""));
+    }
+
+    #[test]
+    fn the_git_files_fit_together() {
+        let (head, main, log) = (probe("/.git/head").reply().text(), probe("/.git/refs/heads/main").reply().text(), probe("/.git/logs/head").reply().text());
+        assert_eq!(head, "ref: refs/heads/main\n");
+        let commit = main.trim_end();
+        assert!(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "{main}");
+        // Each entry starts where the previous one ended, from nothing up to the branch.
+        let mut previous = "0".repeat(40);
+        for l in log.lines() {
+            let (old, rest) = l.split_once(' ').unwrap();
+            assert_eq!(old, previous, "{log}");
+            previous = rest.split(' ').next().unwrap().into();
+        }
+        assert_eq!(previous, commit);
+        let dates = ["/.git/refs/heads/main", "/.git/logs/head"].map(|p| probe(p).reply().headers("last-modified").to_string());
+        let at: i64 = log.lines().last().unwrap().split("> ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+        assert!(dates[0] == dates[1] && chrono::DateTime::parse_from_rfc2822(&dates[0]).unwrap().timestamp() == at, "{dates:?} {log}");
+        let config = probe("/.git/config").reply().text();
+        let host = config.split('@').nth(1).unwrap().split('/').next().unwrap();
+        assert!(log.contains(host) && !log.contains(CANARY), "{log}");
+        // And git, with those very files, agrees.
+        let dir = std::env::temp_dir().join(format!("canarywall-git-{}", std::process::id()));
+        for d in ["objects", "refs/heads", "logs"] {
+            std::fs::create_dir_all(dir.join(".git").join(d)).unwrap();
+        }
+        for (f, t) in [("HEAD", &head), ("config", &config), ("refs/heads/main", &main), ("logs/HEAD", &log)] {
+            std::fs::write(dir.join(".git").join(f), t).unwrap();
+        }
+        let git = |args: &[&str]| Command::new("git").arg("-C").arg(&dir).args(args).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        let (now, branch) = (git(&["rev-parse", "HEAD"]), git(&["symbolic-ref", "--short", "HEAD"]));
+        std::fs::remove_dir_all(&dir).unwrap();
+        if let (Some(now), Some(branch)) = (now, branch) {
+            assert_eq!((now.as_str(), branch.as_str()), (commit, "main"));
+        }
     }
 
     #[test]

@@ -427,7 +427,7 @@ mod tests {
         let active_list: Vec<_> = f.iter().map(|f| f["active"].as_bool().unwrap()).collect();
         assert_eq!(active_list, [true, true, false, true, false, false]);
         assert_eq!(f[2]["where"], "muro.toml → [decoys] cloud");
-        assert_eq!(f[0]["paths"], 7);
+        assert_eq!(f[0]["paths"], 17);
         assert_eq!(v["custom"][0]["path"], "/privado/*");
         assert_eq!(v["custom"][0]["decoy"], "git-config");
     }

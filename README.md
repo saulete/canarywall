@@ -47,10 +47,10 @@ Copy `canarywall.example.toml` to `canarywall.toml`: it lists every option with 
 
 | Family | Paths | On by default |
 |---|---|---|
-| `secrets` | `.env` and variants, `.git/HEAD`, `.git/config`, `config.json`, `web.config`, `docker-compose.yml` | yes |
+| `secrets` | `.env` and variants, `.git/HEAD`, `.git/config`, `.git/refs/heads/main`, `.git/logs/HEAD`, `config.json`, `config.yaml`, `secrets.json`, `api-keys.json`, `web.config`, `docker-compose.yml`, `Dockerfile`, `requirements.txt`, `railway.json` | yes |
 | `copies` (backups) | `backup.zip`, `db.sql`, `dump.sql`, `*.bak` | yes |
 | `cloud` | `.aws/credentials`, `.ssh/id_rsa`, `.npmrc`, `.kube/config`, `credentials.json` | yes |
-| `ai` (AI) | `/v1/models`, `/v1/chat/completions`, `/llm`, `/litellm`, `/.well-known/ai-plugin.json` | yes |
+| `ai` (AI) | `/v1/models`, `/v1/chat/completions`, `/v1/completions`, `/v1/responses`, `/v1/embeddings`, `/llm`, `/litellm`, `/.well-known/ai-plugin.json` | yes |
 | `ai_native` | native Ollama (`/api/tags`, `/api/chat`, `/api/generate`…) and Anthropic (`/v1/messages`) | **no** |
 | `login` | `/wp-login.php`, `/wp-admin`, `/admin` | **no** |
 
