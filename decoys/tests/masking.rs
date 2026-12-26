@@ -218,6 +218,11 @@ fn in_json_the_field_name_is_enough() {
         json!({ "parts": ["sk-proj-aSTO", "LEN1234567890bcdef"] }),
         json!({ "sk-proj-aSTOLEN1234567890bcdef": 1 }),
         json!({ "cmd": ["docker", "login", "-u", "a", "-p", "two STOLEN"] }),
+        json!({ "cmd": ["sshpass", "-p", "two STOLEN"] }),
+        json!({ "cmd": ["/usr/bin/sshpass", "-v", "-p", "STOLEN", "ssh", "-p", "22", "x"] }),
+        json!({ "cmd": ["sshpass", "-pSTOLEN x", "ssh", "x"] }),
+        json!({ "cmd": ["sshpass", "-P", "assword", "-p", "STOLEN"] }),
+        json!({ "cmd": ["sudo", "sshpass", "-p", "STOLEN", "docker", "login", "-p", "STOLEN"] }),
         json!({ "cmd": ["/usr/bin/mysql", "-uroot", "-pSTOLEN x"] }),
         json!({ "cmd": ["curl", "-s", "-u", "a:STOLEN"] }),
         json!({ "cmd": ["curl", "-sua:STOLEN"] }),
@@ -334,6 +339,15 @@ fn what_is_around_stays_readable() {
         ("requirepass abc\nport 1", "requirepass …\nport 1"),
         ("mysql -u root -pabc shop", "mysql -u root -p… shop"),
         ("docker login -u a -p abc x.example", "docker login -u a -p … x.example"),
+        // The option is not the secret, and the port of `ssh` is not one either.
+        (r#"["sshpass","-p","abc","ssh","-p","22","x"]"#, r#"["sshpass","-p","…","ssh","-p","22","x"]"#),
+        (r#"["sshpass","-p","abc"]"#, r#"["sshpass","-p","…"]"#),
+        (r#"["sshpass","-pabc"]"#, r#"["sshpass","-p…"]"#),
+        (r#"["sshpass","-e","ssh","-p","22"]"#, r#"["sshpass","-e","ssh","-p","22"]"#),
+        (r#"["sshpass","-e"]"#, r#"["sshpass","-e"]"#),
+        (r#"{"a":["sshpass", "-p", "abc", "ssh", "-p", "22""#, r#"{"a":["sshpass", "-p", "…", "ssh", "-p", "22""#),
+        ("sshpass -p abc ssh -p 22 x", "sshpass -p … ssh -p 22 x"),
+        ("sshpass -e ssh -p 22 x", "sshpass -e ssh -p 22 x"),
         ("curl -su a:abc https://x.example", "curl -su a:… https://x.example"),
     ] {
         assert_eq!(masked(given), want);

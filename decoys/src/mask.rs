@@ -319,6 +319,10 @@ fn is_quote(b: u8) -> bool {
 fn is_name(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'$') || b >= 0x80
 }
+/// In a list, what goes after it is its value. `sshpass` is a program, and what goes after it is an option.
+fn names_the_next(name: &str) -> bool {
+    is_secret_name(name) && !name.rsplit(['/', '\\']).next().is_some_and(|b| b.eq_ignore_ascii_case("sshpass"))
+}
 /// `{"name": "DB_PASSWORD", "value": "…"}`
 fn holds_a_name(field: &str) -> bool {
     ["name", "key", "id", "k", "field", "variable", "var", "env", "header", "param", "parameter"].iter().any(|x| field.eq_ignore_ascii_case(x))
@@ -621,6 +625,7 @@ impl Names<'_> {
                 let before = &self.t[at.0.saturating_sub(100)..at.0 - 1];
                 let before = before.trim_ascii_end();
                 let secret = match secrecy(name.trim_start_matches('-')) {
+                    Secrecy::Yes if !names_the_next(name.trim_start_matches('-')) => false,
                     Secrecy::Yes => before.ends_with(b"[") || before.ends_with(b"(") || name.starts_with("--"),
                     // The salts of WordPress.
                     Secrecy::Maybe => before.strip_suffix(b"(").is_some_and(|b| b.trim_ascii_end().to_ascii_lowercase().ends_with(b"define")),
@@ -754,7 +759,7 @@ impl Masker<'_> {
                 // `["Authorization", "…"]` and `["--password", "…"]`
                 let pair = l.len() == 2;
                 for i in 1..l.len() {
-                    let secret = l[i - 1].as_str().is_some_and(|n| (pair || n.starts_with("--")) && is_secret_name(n.trim_start_matches('-')));
+                    let secret = l[i - 1].as_str().is_some_and(|n| (pair || n.starts_with("--")) && names_the_next(n.trim_start_matches('-')));
                     if secret && l[i].is_string() {
                         let name = l[i - 1].as_str().unwrap_or_default().to_string();
                         changed |= self.leaves(&name, &mut l[i]);

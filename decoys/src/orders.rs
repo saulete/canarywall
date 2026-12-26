@@ -10,6 +10,8 @@ enum Order {
     MySql,
     /// `docker login`, `az login`… and `mongosh`: `-p X`.
     Login,
+    /// `sshpass -p X ssh -p 22`: only up to the command it runs. `prompt`: the word that follows is what to wait for.
+    Sshpass { prompt: bool },
     Redis,
     Sqlcmd,
     Curl,
@@ -44,9 +46,17 @@ impl Orders {
     pub fn word(&mut self, w: &str) -> Option<Found> {
         let next = Found { from: w.len(), glued: false, colon: false, line: false, quoted: false };
         if let Some(found) = self.option(w, next) {
+            if matches!(self.0, Order::Sshpass { .. }) {
+                self.0 = Order::None;
+            }
             return Some(found);
         }
         match self.0 {
+            Order::Sshpass { prompt } if prompt || w.starts_with('-') => {
+                self.0 = Order::Sshpass { prompt: !prompt && w == "-P" };
+                return None;
+            }
+            Order::Sshpass { .. } => self.0 = Order::None,
             Order::Set if w.starts_with('-') => self.0 = Order::Name { env: false },
             Order::Name { .. } if w.starts_with('-') => return None,
             Order::Name { env } => {
@@ -65,6 +75,7 @@ impl Orders {
             ("requirepass" | "masterauth", _) => return Some(next),
             ("password", _) | ("by", Order::Identified) => return Some(Found { quoted: true, ..next }),
             ("login", _) => Order::Login,
+            ("sshpass", _) => Order::Sshpass { prompt: false },
             ("redis-cli", _) => Order::Redis,
             ("sqlcmd", _) => Order::Sqlcmd,
             ("curl", _) => Order::Curl,
@@ -87,7 +98,7 @@ impl Orders {
         match self.0 {
             // `mysql -p shop` asks for it, and «shop» is the database.
             Order::MySql => short("-p").map(|f| Found { glued: true, ..f }),
-            Order::Login => short("-p"),
+            Order::Login | Order::Sshpass { prompt: false } => short("-p"),
             Order::Redis => short("-a"),
             Order::Sqlcmd => short("-P"),
             Order::Curl => {
