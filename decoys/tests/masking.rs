@@ -66,6 +66,7 @@ const NAMED: &[&str] = &[
     "Authorization: Basic @",
     "- name: DB_PASSWORD\n  value: @",
     "name=DB_PASSWORD&value=@",
+    "content-disposition: form-data; name=\"pass\"\r\n\r\n@\r\n--x",
     "the password:\n  @",
     "&quot;password&quot;:&quot;@&quot;",
     "[\"--password\", \"@\"]",

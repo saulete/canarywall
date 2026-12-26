@@ -531,6 +531,14 @@ impl Names<'_> {
                 let n = self.t[a..].iter().take(100).take_while(|b| is_name(**b)).count();
                 if self.view.text.get(a..a + n).is_some_and(|v| is_secret_name(v.trim_start_matches('-'))) {
                     named = Some(a + n);
+                    // A piece of a multipart form: the value comes after an empty line.
+                    let gap = self.t[a + n..].iter().skip(1).take_while(|b| matches!(b, b'\r' | b'\n')).count();
+                    let from = a + n + 1 + gap;
+                    if self.t.get(a + n + 1..from).is_some_and(|g| g.iter().filter(|b| **b == b'\n').count() > 1) {
+                        let line = self.t[from..].iter().take_while(|b| !matches!(b, b'\r' | b'\n')).count();
+                        hide(from, from + line);
+                        i = from + line;
+                    }
                     if let Some((a, b)) = waiting.take().filter(|w| near(w.1, at.0)) {
                         hide(a, b);
                     }
