@@ -2,13 +2,12 @@
 //!
 //! Nothing here is executed or trusted: it goes out as plain text, with other people's keys masked
 //! and within a fixed size.
-use std::sync::LazyLock;
-
-use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::canary::Secret;
+use crate::{canary::Secret, mask::{from_utf16, Masker, MAX_VALUES}};
+
+pub use crate::mask::{is_secret_name, mask_keys, mask_pairs};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
 #[serde(rename_all = "kebab-case")]
@@ -49,15 +48,16 @@ pub struct Prompt {
     pub messages: Vec<Message>,
 }
 
-/// Values in a request, at most. Each one takes fifty times more in memory than written: past this,
-/// it is not a conversation, it is someone filling the memory.
-const MAX_VALUES: usize = 100_000;
-
 /// `max`: what it may take up once written as JSON, give or take the fixed fields.
 pub fn read(body: &str, max: usize, secret: &Secret) -> Prompt {
     let clean = |s: &str| mask_keys(s, secret);
     let mut p = Prompt { bytes: body.len(), ..Default::default() };
-    let request = (values(body) <= MAX_VALUES).then(|| serde_json::from_str::<Value>(body).ok()).flatten();
+    let body = &*from_utf16(body);
+    let mut request = (values(body) <= MAX_VALUES).then(|| serde_json::from_str::<Value>(body).ok()).flatten();
+    // Here, with each text already decoded and under its name. Later they are written as JSON again and joined.
+    if let Some(v) = &mut request {
+        Masker(Some(secret)).value(v);
+    }
     let messages = request.as_ref().map(messages).unwrap_or_default();
     let (Some(v), false) = (&request, messages.is_empty()) else {
         let text = clean(body);
@@ -86,7 +86,7 @@ pub fn read(body: &str, max: usize, secret: &Secret) -> Prompt {
 }
 
 /// How many values a JSON text holds, without opening it.
-fn values(s: &str) -> usize {
+pub(crate) fn values(s: &str) -> usize {
     let (mut n, mut inside, mut escaped) = (0, false, false);
     for b in s.bytes() {
         match b {
@@ -239,61 +239,6 @@ fn cost(c: char) -> usize {
 
 pub fn json_len(s: &str) -> usize {
     s.chars().map(cost).sum()
-}
-
-/// They may be a third party's real keys. Ours are left in place: they are the proof of where they came from.
-pub fn mask_keys(s: &str, secret: &Secret) -> String {
-    // Letters and edges are ASCII on purpose: with Unicode, the engine takes many times longer as soon
-    // as there is an accent, and a key glued to an «ñ» would go unnoticed.
-    static SHAPES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?s:.*?)(?:-----END [A-Z ]*PRIVATE KEY-----|\z)",
-            r"|(?-u:\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+)",
-            r"|(?-u:\boc_(?:sk|pk|rk)_[\w-]{16,})",
-            r"|(?-u:\b(?:sk|pk|rk)[-_][\w-]{16,})",
-            r"|(?-u:\b(?:AKIA|ASIA)[A-Z0-9]{16}\b)",
-            r"|(?-u:\b(?:gh[pousr]_|github_pat_|glpat-|npm_|hf_|gsk_|xai-|xox[a-z]-|AIza)[\w-]{16,})",
-            r"|(?i-u:\bbearer[ \t]+)(?-u:[\w.~+/=-]{16,})",
-            r#"|(?i-u:\bauthorization["'\\]{0,3}[ \t]*[:=][ \t]*["'\\]{0,3}basic[ \t]+)(?-u:[\w+/=-]{4,})"#,
-        ))
-        .expect("our own regex")
-    });
-    // What has no shape of its own: `password=…`, "client_secret": "…" and the one inside an address.
-    static NAMES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r#"((?i-u:(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[\w-]{0,20}["'\\]{0,3}[ \t]{0,3}[:=][ \t]{0,3}["'\\]{0,3}))([^\s"'\\,;{}&<>]{6,})"#,
-            r#"|(://[^\s/:@"'\\]{0,64}:)([^\s/@"'\\]+)@"#,
-        ))
-        .expect("our own regex")
-    });
-    const CANARY: usize = 51;
-    let ours = |key: &str| key.get(..CANARY).is_some_and(|k| secret.is_canary(k));
-    let shapes = SHAPES.replace_all(s, |c: &Captures| {
-        let c = &c[0];
-        let key = c.rsplit(char::is_whitespace).next().unwrap_or(c);
-        match () {
-            _ if ours(key) => c.to_string(),
-            _ if c.starts_with("-----BEGIN") => "[private key]".into(),
-            _ => format!("{}{}", &c[..c.len() - key.len()], mask(key)),
-        }
-    });
-    let names = NAMES.replace_all(&shapes, |c: &Captures| match (c.get(1), c.get(3)) {
-        // The first pass has already been here.
-        (Some(_), _) if ours(&c[2]) || c[2].contains('…') => c[0].to_string(),
-        (Some(name), _) => format!("{}…", name.as_str()),
-        (_, Some(user)) => format!("{}…@", user.as_str()),
-        _ => c[0].to_string(),
-    });
-    names.into_owned()
-}
-
-/// Enough to tell one key from another, and nothing to use it with.
-fn mask(key: &str) -> String {
-    let n = key.chars().count();
-    if n < 16 {
-        return "…".into();
-    }
-    format!("{}…{}", key.chars().take(3).collect::<String>(), key.chars().skip(n - 4).collect::<String>())
 }
 
 #[cfg(test)]
@@ -471,7 +416,7 @@ mod tests {
         for (given, want) in [
             ("aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLE", "aws_secret_access_key = …"),
             ("DB_PASSWORD=hunter2hunter2 next", "DB_PASSWORD=… next"),
-            ("{\"password\": \"hunter2hunter2\", \"a\": 1}", "{\"password\": \"…\", \"a\": 1}"),
+            ("{\"password\": \"hunter2hunter2\", \"a\": 1}", "{\"password\":\"…\",\"a\":1}"),
             ("{\\\"client_secret\\\":\\\"hunter2hunter2\\\"}", "{\\\"client_secret\\\":\\\"…\\\"}"),
             ("postgres://app:hunter2@db.example:5432/app", "postgres://app:…@db.example:5432/app"),
             ("redis://:hunter2@cache:6379/0", "redis://:…@cache:6379/0"),

@@ -2,5 +2,6 @@
 //! one answers and how its keys are signed. The caller brings the clock and the randomness.
 pub mod canary;
 pub mod catalog;
+mod mask;
 pub mod patterns;
 pub mod prompts;
