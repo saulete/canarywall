@@ -3,5 +3,6 @@
 pub mod canary;
 pub mod catalog;
 mod mask;
+mod orders;
 pub mod patterns;
 pub mod prompts;

@@ -11,7 +11,7 @@ use std::{borrow::Cow, sync::LazyLock};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::{canary::Secret, prompts::values};
+use crate::{canary::Secret, orders::Orders, prompts::values};
 
 /// Values in a JSON text, at most. Each one takes fifty times more in memory than written.
 pub(crate) const MAX_VALUES: usize = 100_000;
@@ -327,6 +327,17 @@ fn holds_a_value(field: &str) -> bool {
     ["value", "val", "v", "values", "default", "data"].iter().any(|x| field.eq_ignore_ascii_case(x))
 }
 
+/// Where a value with no quotes ends.
+#[derive(Clone, Copy, PartialEq)]
+enum Ends {
+    /// At a space, or at the comma or semicolon before the next name.
+    Field,
+    /// At a space.
+    Word,
+    /// It has spaces inside.
+    Line,
+}
+
 /// Looks for `name = value` in all its spellings, and gives where the values are.
 struct Names<'a> {
     src: &'a str,
@@ -344,6 +355,15 @@ impl Names<'_> {
             p += 1;
         }
         p
+    }
+
+    /// The same, also going down to other lines.
+    fn blanks(&self, p: usize) -> usize {
+        p + self.t[p.min(self.t.len())..].iter().take(80).take_while(|b| b.is_ascii_whitespace()).count()
+    }
+    /// Where the line that `p` is in ends.
+    fn line_end(&self, p: usize) -> usize {
+        p + self.t[p..].iter().take_while(|b| !matches!(b, b'\r' | b'\n')).count()
     }
 
     /// The name that ends right before `p`, leaving out quotes and brackets.
@@ -406,8 +426,9 @@ impl Names<'_> {
         (a, i, i)
     }
 
-    /// The same, with nothing to say where it ends. `sep`: how the `=` before it was written; `line`: it has spaces inside.
-    fn bare(&self, p: usize, sep: usize, line: bool) -> (usize, usize, usize) {
+    /// The same, with nothing to say where it ends. `sep`: how the `=` before it was written.
+    fn bare(&self, p: usize, sep: usize, ends: Ends) -> (usize, usize, usize) {
+        let line = ends == Ends::Line;
         let (how, equals) = (self.written(sep).0, self.t[sep] == b'=');
         let mut i = p;
         while i < self.t.len() {
@@ -415,15 +436,15 @@ impl Names<'_> {
             if c.is_ascii_whitespace() || is_quote(c) || matches!(c, b'&' | b';' | b',' | b'<') {
                 let w = self.written(i).0;
                 let same = w == 0 || w == how;
-                let ends = match c {
+                let stop = match c {
                     b' ' | b'\t' if line => false,
                     b' ' => same,
                     b'&' => same && equals,
                     b'<' => w == 0 && self.t.get(i + 1) == Some(&b'/'),
-                    b';' | b',' => w == 0 && !line && self.another(i + 1),
+                    b';' | b',' => w == 0 && ends == Ends::Field && self.another(i + 1),
                     _ => same || w == b'\\',
                 };
-                if ends {
+                if stop {
                     break;
                 }
             }
@@ -434,6 +455,48 @@ impl Names<'_> {
             b -= 1;
         }
         (p, b, i)
+    }
+
+    /// The value is on the line below, if that line does not start with another name.
+    fn below(&self, p: usize) -> Option<usize> {
+        let breaks = self.t.get(p..)?.iter().take(2).take_while(|b| matches!(b, b'\r' | b'\n')).count();
+        let q = self.spaces(p + breaks, 80);
+        if breaks == 0 || self.t.get(q)?.is_ascii_whitespace() {
+            return None;
+        }
+        // In base64 it can end in `=` without being a name.
+        let line = || &self.view.text[q..self.line_end(q)];
+        (!self.another(q) || (line().ends_with('=') && looks_like_key(line()))).then_some(q)
+    }
+
+    /// `password: |` and `password: >-`: all the lines below that are further in than the name at `name`.
+    fn block(&self, name: usize, p: usize) -> Option<(usize, usize)> {
+        if !matches!(self.t.get(p), Some(b'|' | b'>')) {
+            return None;
+        }
+        let p = p + 1 + self.t[p + 1..].iter().take(2).take_while(|b| matches!(b, b'0'..=b'9' | b'+' | b'-')).count();
+        let p = self.spaces(p, 80);
+        let first = if self.t.get(p) == Some(&b'#') { self.line_end(p) } else { p };
+        if !matches!(self.t.get(first), Some(b'\r' | b'\n')) {
+            return None;
+        }
+        let before = &self.t[name.saturating_sub(200)..name];
+        let line = before.iter().rposition(|b| *b == b'\n').map_or(before, |i| &before[i + 1..]);
+        let deep = line.iter().take_while(|b| matches!(b, b' ' | b'-')).count();
+        let (mut i, mut found) = (first, None);
+        while i < self.t.len() {
+            i += 1;
+            let start = i + self.t[i..].iter().take_while(|b| matches!(b, b' ' | b'\t')).count();
+            let end = self.line_end(start);
+            if end > start {
+                if start - i <= deep {
+                    break;
+                }
+                found = Some((found.map_or(start, |f: (usize, usize)| f.0), end));
+            }
+            i = end;
+        }
+        found.or_else(|| self.below(first).map(|a| (a, self.line_end(a))))
     }
 
     /// Another `name=` starts here: the comma was not part of the value.
@@ -476,6 +539,60 @@ impl Names<'_> {
         p
     }
 
+    /// Secrets with no sign in between, because of the order they are given to.
+    fn orders(&self, mut hide: impl FnMut(usize, usize)) {
+        let apart = |b: u8| b.is_ascii_whitespace() || is_quote(b) || b"()[]{},;|&<>".contains(&b);
+        let closes = |p: usize| self.t.get(p + 1).is_none_or(|b| b.is_ascii_whitespace() || b",:;)]}".contains(b));
+        let (mut orders, mut i) = (Orders::default(), 0);
+        while i < self.t.len() {
+            if apart(self.t[i]) {
+                // An order goes on below if what is there is an option.
+                if matches!(self.t[i], b';' | b'|' | b'&') || (self.t[i] == b'\n' && self.t.get(self.blanks(i)) != Some(&b'-')) {
+                    orders = Orders::default();
+                }
+                i += 1;
+                continue;
+            }
+            let end = i + self.t[i..].iter().take_while(|b| !apart(**b)).count();
+            let word = i;
+            i = end;
+            let Some(f) = orders.word(&self.view.text[word..end]) else { continue };
+            let mut p = word + f.from;
+            if p == end {
+                let next = self.t.get(p).copied().unwrap_or(b' ');
+                p = match next {
+                    q if is_quote(q) && !f.quoted && !closes(p) => p,
+                    b'{' | b'(' | b'[' => p,
+                    _ if f.glued => continue,
+                    // `"password": …` is not `PASSWORD '…'`.
+                    q if f.quoted && is_quote(q) => continue,
+                    // `"-p", "…"`: that quote closed the option.
+                    q if is_quote(q) => {
+                        let q = self.blanks(p + 1);
+                        let q = if self.t.get(q) == Some(&b',') { self.blanks(q + 1) } else { q };
+                        if !self.t.get(q).is_some_and(|b| is_quote(*b)) {
+                            continue;
+                        }
+                        q
+                    }
+                    _ => self.spaces(p, 80),
+                };
+            }
+            let Some(first) = self.t.get(p).copied().filter(|b| !b.is_ascii_whitespace()) else { continue };
+            if f.quoted && !is_quote(first) {
+                continue;
+            }
+            let (a, b, next) = if is_quote(first) { self.quoted(p) } else { self.bare(p, p - 1, if f.line { Ends::Line } else { Ends::Word }) };
+            let v = &self.view.text[a..b];
+            match v.find(':') {
+                Some(n) if f.colon => hide(a + n + 1, b),
+                None if f.colon => {}
+                _ => hide(a + scheme(v), b),
+            }
+            i = next.max(end);
+        }
+    }
+
     fn search(&self, mut found: impl FnMut(usize, usize)) {
         let mut hide = |a: usize, b: usize| {
             let v = &self.view.text[a..b];
@@ -496,10 +613,21 @@ impl Names<'_> {
             let (sep, Some(at)) = (i - 1, self.name(i - 1)) else { continue };
             let name = &self.view.text[at.0..at.1];
             if c == b',' {
-                // `["Authorization", "…"]`, in a JSON that did not arrive whole.
-                let listed = at.0 > 1 && is_quote(self.t[at.0 - 1]) && self.t[i - 2] == self.t[at.0 - 1] && (self.t[at.0 - 2] == b'[' || name.starts_with("--"));
-                let p = self.spaces(i, 3);
-                if listed && self.t.get(p).is_some_and(|b| is_quote(*b)) && is_secret_name(name.trim_start_matches('-')) {
+                let quoted = at.0 > 1 && is_quote(self.t[at.0 - 1]) && self.t[at.1] == self.t[at.0 - 1];
+                if !quoted {
+                    continue;
+                }
+                // `["Authorization", "…"]`, in a JSON that did not arrive whole; and `define('DB_PASSWORD', '…')`.
+                let before = &self.t[at.0.saturating_sub(100)..at.0 - 1];
+                let before = before.trim_ascii_end();
+                let secret = match secrecy(name.trim_start_matches('-')) {
+                    Secrecy::Yes => before.ends_with(b"[") || before.ends_with(b"(") || name.starts_with("--"),
+                    // The salts of WordPress.
+                    Secrecy::Maybe => before.strip_suffix(b"(").is_some_and(|b| b.trim_ascii_end().to_ascii_lowercase().ends_with(b"define")),
+                    Secrecy::No => false,
+                };
+                let p = self.blanks(i);
+                if secret && self.t.get(p).is_some_and(|b| is_quote(*b)) {
                     let (a, b, next) = self.quoted(p);
                     hide(a + scheme(&self.view.text[a..b]), b);
                     i = next.max(i);
@@ -518,12 +646,9 @@ impl Names<'_> {
             // `:=`, `=>`, `==`
             let mut p = i + usize::from(matches!(self.t.get(i), Some(b'=' | b'>')));
             p = self.spaces(p, 3);
-            // Below, if that line does not start with another name.
-            if c == b':' && self.t.get(p) == Some(&b'\n') && !self.another(self.spaces(p + 1, 8)) {
-                p = self.spaces(p + 1, 8);
-            }
+            p = self.below(p).unwrap_or(p);
             let Some(first) = self.t.get(p).copied() else { continue };
-            let read = |line| if is_quote(first) { self.quoted(p) } else { self.bare(p, sep, line) };
+            let read = |line| if is_quote(first) { self.quoted(p) } else { self.bare(p, sep, if line { Ends::Line } else { Ends::Field }) };
 
             let mut secret = self.secrecy(at);
             if holds_a_name(name) {
@@ -566,19 +691,26 @@ impl Names<'_> {
                     }
                 }
                 Secrecy::Yes if matches!(first, b'{' | b'[') => i = self.inside(p, &mut hide),
+                Secrecy::Yes if c == b':' && matches!(first, b'|' | b'>') && self.block(at.0, p).is_some() => {
+                    let (a, b) = self.block(at.0, p).unwrap_or_default();
+                    hide(a, b);
+                    i = b;
+                }
                 Secrecy::Yes => {
-                    let (a, b, next) = read(takes_the_line(name));
+                    // `!!str …`
+                    let (a, b, next) = read(takes_the_line(name) || (c == b':' && first == b'!'));
                     hide(a + scheme(&self.view.text[a..b]), b);
                     i = next.max(i);
                 }
             }
         }
+        self.orders(&mut hide);
         // `--password …`, with nothing but a space.
         static FLAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"--([A-Za-z][A-Za-z0-9_-]{1,60})[ \t]+").expect("our own regex"));
         for c in FLAG.captures_iter(&self.view.text) {
             let end = c[0].len() + c.get(0).map_or(0, |m| m.start());
             if is_secret_name(&c[1]) && self.t.get(end).is_some_and(|b| *b != b'-') {
-                let (a, b, _) = if is_quote(self.t[end]) { self.quoted(end) } else { self.bare(end, end - 1, false) };
+                let (a, b, _) = if is_quote(self.t[end]) { self.quoted(end) } else { self.bare(end, end - 1, Ends::Word) };
                 hide(a, b);
             }
         }
@@ -628,6 +760,7 @@ impl Masker<'_> {
                         changed |= self.leaves(&name, &mut l[i]);
                     }
                 }
+                changed |= self.order(l);
                 l.iter_mut().fold(changed, |c, x| self.value(x) || c)
             }
             Value::Object(m) => {
@@ -644,6 +777,32 @@ impl Masker<'_> {
             }
             _ => false,
         }
+    }
+
+    /// `["docker", "login", "-p", "…"]`
+    fn order(self, l: &mut [Value]) -> bool {
+        let (mut orders, mut waiting, mut changed) = (Orders::default(), None, false);
+        for x in l {
+            let Value::String(s) = x else { return changed };
+            let (at, colon) = match waiting.take() {
+                Some(colon) => (0, colon),
+                None => match orders.word(s) {
+                    Some(f) if f.from < s.len() => (f.from, f.colon),
+                    Some(f) if f.glued || f.quoted => continue,
+                    Some(f) => {
+                        waiting = Some(f.colon);
+                        continue;
+                    }
+                    None => continue,
+                },
+            };
+            let at = if colon { s[at..].find(':').map(|n| at + n + 1) } else { Some(at) };
+            let Some(at) = at.filter(|at| *at < s.len() && !already_masked(&s[*at..])) else { continue };
+            let edits = self.settle(s, vec![Edit { from: at, to: s.len(), by: HIDDEN.into(), shape: false }], &[]);
+            changed |= !edits.is_empty();
+            *s = replace(s, &edits);
+        }
+        changed
     }
 
     /// `named`: next to it there is the name of a secret.

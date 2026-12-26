@@ -70,6 +70,59 @@ const NAMED: &[&str] = &[
     "the password:\n  @",
     "&quot;password&quot;:&quot;@&quot;",
     "[\"--password\", \"@\"]",
+    // wp-config.php and other calls: the name and the value are two arguments.
+    "define('DB_PASSWORD', '@');",
+    "define( \"DB_PASSWORD\" , \"@\" );",
+    "define('LOGGED_IN_SALT',   '@ x{y');",
+    "define(\n    'SECURE_AUTH_KEY',\n    '@'\n);",
+    "define('DB_PASSWORD', getenv_docker('WORDPRESS_DB_PASSWORD', '@'));",
+    "os.environ.setdefault('DB_PASSWORD', '@')",
+    // On the line below.
+    "password=\n@",
+    "password = \r\n@\r\n",
+    "password:\r\n            @",
+    "password: |\n  @\n  second @\nuser: ana",
+    "db:\n  - password: >-\n      @\n\n      @\n    user: ana",
+    "password: |2-  # ours\r\n    @\r\n",
+    "- name: DB_PASSWORD\n  value: |\n    @",
+    "password: !!str @",
+    // Nothing but a space in between.
+    "ENV DB_PASSWORD @",
+    "ENV DB_PASSWORD two words @",
+    "FROM x\nENV  DB_PASSWORD  \"a @\"\nRUN y",
+    "setx DB_PASSWORD @ /M",
+    "setx DB_PASSWORD \"a @\"",
+    "setenv DB_PASSWORD @",
+    "SetEnv DB_PASSWORD @",
+    "set -gx DB_PASSWORD @",
+    "fastcgi_param DB_PASSWORD @;",
+    "proxy_set_header Authorization \"Basic @\";",
+    "aws configure set aws_secret_access_key @",
+    "aws configure set profile.x.aws_secret_access_key '@' --profile x",
+    "npm config set //registry.npmjs.org/:_authToken @",
+    "git config --global user.password @",
+    "requirepass @",
+    "CONFIG SET requirepass \"@\"",
+    "masterauth @",
+    "ALTER USER ana WITH PASSWORD '@';",
+    "CREATE USER ana IDENTIFIED BY '@'",
+    // Orders with their short options.
+    "mysql -u root -p@",
+    "mysql -uroot -p'a @' db",
+    "/usr/bin/mysqldump -p@ -h x db > y",
+    "mariadb -h x \\\n  -u root \\\n  -p@",
+    "docker login -u a -p @",
+    "docker login -p '@' -u a registry.example",
+    "sudo podman login -p=@ -u a",
+    "az login -u a -p@",
+    "mongosh -u a -p @",
+    "redis-cli -h x -a @ ping",
+    "sqlcmd -S x -U sa -P @",
+    "curl -su a:@ https://x.example",
+    "curl -sSLu 'a:x @' https://x.example",
+    "curl -skua:@ https://x.example",
+    "sh -c \"mysql -u root -p@\"",
+    "[\"docker\", \"login\", \"-u\", \"a\", \"-p\", \"@\"",
 ];
 /// The last ones are short or carry what usually ends a value.
 const VALUES: &[&str] = &["STOLEN-hunter2", "STOLEN", "S;STOLEN", "S,STOLEN"];
@@ -164,6 +217,12 @@ fn in_json_the_field_name_is_enough() {
         json!({ "clientSecret": "STOLEN", "dbPass": "STOLEN", "AccountKey": "STOLEN", "contraseña": "STOLEN", "key": "aSTOLEN1234567890" }),
         json!({ "parts": ["sk-proj-aSTO", "LEN1234567890bcdef"] }),
         json!({ "sk-proj-aSTOLEN1234567890bcdef": 1 }),
+        json!({ "cmd": ["docker", "login", "-u", "a", "-p", "two STOLEN"] }),
+        json!({ "cmd": ["/usr/bin/mysql", "-uroot", "-pSTOLEN x"] }),
+        json!({ "cmd": ["curl", "-s", "-u", "a:STOLEN"] }),
+        json!({ "cmd": ["curl", "-sua:STOLEN"] }),
+        json!({ "cmd": ["aws", "configure", "set", "aws_secret_access_key", "STOLEN"] }),
+        json!({ "cmd": ["setx", "DB_PASSWORD", "STOLEN x"] }),
     ] {
         let chat = |content: Value| json!({ "messages": [{ "role": "user", "content": content }] }).to_string();
         let call = |a: Value| json!({ "messages": [{ "role": "assistant", "tool_calls": [{ "function": { "name": "sh", "arguments": a } }] }] }).to_string();
@@ -244,6 +303,14 @@ fn what_is_around_stays_readable() {
         "C:\\new\\table\\readme.txt and 100% of a\\b".into(),
         "/wp-content/plugins/duplicator/%C3%B1/readme.txt".into(),
         "password: null, \"secret\": \"\", token=".into(),
+        "docker run -p 8080:80 x; docker login; docker run -p 22:22 y\nmysql -u root -p shop\nmkdir -p a/b, ssh -p 22 x".into(),
+        "{\"cmd\":\"mysql -u root -p\",\"next\":\"docker login -u a\"".into(),
+        "ENV PATH /usr/bin\naws configure set region eu-west-1\nsetx PATH x\ngit config user.name Ana".into(),
+        "we set password rules in the env password policy and config password limits".into(),
+        "define('WP_DEBUG', true); define('DB_NAME', 'shop'); describe('password', () => 1)".into(),
+        "curl -sL https://x.example:443/y -o a:b -H 'a: b'".into(),
+        "DB_PASSWORD=\nDB_HOST=x\n\ntoken:\n  id: 3".into(),
+        json!({ "cmd": ["docker", "run", "-p", "80:80"], "b": ["curl", "-o", "a:b"], "c": ["mysql", "-p", "shop"] }).to_string(),
         json!({ "cmd": "ls -la\n\"x\"", "key": "Enter", "n": [1, 2.5, null, true] }).to_string(),
     ] {
         assert_eq!(masked(&keep), keep);
@@ -258,6 +325,16 @@ fn what_is_around_stays_readable() {
         ("{\"args\":\"\\nsk-proj-THEIRS1234567890abcd\\n", "{\"args\":\"\\nsk-…abcd\\n"),
         ("/v1/sk%2Dproj%2DTHEIRS1234567890abcd/x", "/v1/sk-…abcd/x"),
         ("{\"name\":\"DB_PASSWORD\",\"value\":\"abc\"}", "{\"name\":\"DB_PASSWORD\",\"value\":\"…\"}"),
+        ("{\"password\": \"abc\", \"password\" : \"abc\", \"login\": \"ana\", \"b\": \"c", "{\"password\": \"…\", \"password\" : \"…\", \"login\": \"ana\", \"b\": \"c"),
+        ("define('DB_PASSWORD', 'abc');\ndefine('DB_HOST', 'x');", "define('DB_PASSWORD', '…');\ndefine('DB_HOST', 'x');"),
+        ("a:\n  password: |\n    abc\n    def\n  user: ana", "a:\n  password: |\n    …\n  user: ana"),
+        ("password=\nabc\nls", "password=\n…\nls"),
+        ("ENV DB_PASSWORD abc def\nRUN x", "ENV DB_PASSWORD …\nRUN x"),
+        ("setx DB_PASSWORD abc /M", "setx DB_PASSWORD … /M"),
+        ("requirepass abc\nport 1", "requirepass …\nport 1"),
+        ("mysql -u root -pabc shop", "mysql -u root -p… shop"),
+        ("docker login -u a -p abc x.example", "docker login -u a -p … x.example"),
+        ("curl -su a:abc https://x.example", "curl -su a:… https://x.example"),
     ] {
         assert_eq!(masked(given), want);
         assert_eq!(masked(want), want, "twice is the same as once");
@@ -278,7 +355,7 @@ fn it_holds_whatever_comes() {
     let canary = secret().canary_for("x");
     let bits = [
         "password", "=", ":", "\"", "\\\"", "\\n", "\\", "\\u002d", "\\u00f1", "\\ud83d", "%", "%2D", "%25", "%C3%B1", "%c3", "ñ", "€", "😀", "…", "{", "}", "[", "]", ",", ";", "&", "&quot;", "&#45;", "&#", "<", ">", "</", " ", "\t", "\n", "\0", "\u{fffd}",
-        "\u{200b}", "key", "name", "value", "token", "Authorization", "Cookie", "Bearer ", "sk-", "sk-proj-", "ghp_", "abcdefgh12345678", "eyJ", ".", "-u ", "--password ", "://", "@", "'", "-----BEGIN PRIVATE KEY-----", "-", "_", "1", canary.as_str(),
+        "\u{200b}", "key", "name", "value", "token", "Authorization", "Cookie", "Bearer ", "define(", "ENV ", "mysql ", "login ", "curl ", "-p", "-su", "|", "\r\n", "  ", "sk-", "sk-proj-", "ghp_", "abcdefgh12345678", "eyJ", ".", "-u ", "--password ", "://", "@", "'", "-----BEGIN PRIVATE KEY-----", "-", "_", "1", canary.as_str(),
     ];
     let mut x = 88172645463325252u64;
     let mut next = |n: usize| {
@@ -298,7 +375,7 @@ fn it_holds_whatever_comes() {
 
 #[test]
 fn two_megabytes_of_the_worst_take_little() {
-    for bit in ["password=", "password=\"", "key:", "a=", "{\"name\":\"password\",\"value\":\"", "\"password\":[", "secret:{", "\\", "\\u002d", "%25", "%2D", "&#45", "://a:", "--password ", "-u a", "Bearer ", "sk-", "<password>", "\"value\":\"", "password=;", "name: password\n", "sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ", "[\"password\",\"", "0123456:"] {
+    for bit in ["password=", "password=\"", "key:", "a=", "{\"name\":\"password\",\"value\":\"", "\"password\":[", "secret:{", "\\", "\\u002d", "%25", "%2D", "&#45", "://a:", "--password ", "-u a", "Bearer ", "sk-", "<password>", "\"value\":\"", "password=;", "name: password\n", "sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ", "[\"password\",\"", "0123456:", "define('DB_PASSWORD',", "('password','x", "password: |\n", "password: |\n  x\n", "password:|", "ENV PASSWORD ", "mysql -p", "login ", "login -p ", "curl -su", "curl -su a", "password\n", "password '", "\r\n", "- "] {
         let t = bit.repeat((2 << 20) / bit.len());
         let start = std::time::Instant::now();
         masked(&t);
