@@ -3,3 +3,4 @@
 pub mod canary;
 pub mod catalog;
 pub mod patterns;
+pub mod prompts;
