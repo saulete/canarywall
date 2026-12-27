@@ -389,7 +389,7 @@ fn it_holds_whatever_comes() {
 
 #[test]
 fn two_megabytes_of_the_worst_take_little() {
-    for bit in ["password=", "password=\"", "key:", "a=", "{\"name\":\"password\",\"value\":\"", "\"password\":[", "secret:{", "\\", "\\u002d", "%25", "%2D", "&#45", "://a:", "--password ", "-u a", "Bearer ", "sk-", "<password>", "\"value\":\"", "password=;", "name: password\n", "sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ", "[\"password\",\"", "0123456:", "define('DB_PASSWORD',", "('password','x", "password: |\n", "password: |\n  x\n", "password:|", "ENV PASSWORD ", "mysql -p", "login ", "login -p ", "curl -su", "curl -su a", "password\n", "password '", "\r\n", "- "] {
+    for bit in ["password=", "password=\"", "key:", "a=", "{\"name\":\"password\",\"value\":\"", "\"password\":[", "secret:{", "\\", "\\u002d", "%25", "%2D", "&#45", "://a:", "--password ", "-u a", "Bearer ", "sk-", "<password>", "\"value\":\"", "password=;", "name: password\n", "sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ", "[\"password\",\"", "0123456:", "define('DB_PASSWORD',", "('password','x", "password: |\n", "password: |\n  x\n", "password:|", "ENV PASSWORD ", "mysql -p", "login ", "login -p ", "curl -su", "curl -su a", "password\n", "password '", "\r\n", "- "] {
         let t = bit.repeat((2 << 20) / bit.len());
         let start = std::time::Instant::now();
         masked(&t);
